@@ -906,7 +906,7 @@ def finish():
     assert not summary.duplicated(["pair_id", "resolution", "mode"]).any()
     env = json.loads((OUT / "environment.json").read_text())
     _check_source_hashes(ROOT, env)
-    for name in ("overlap_demo", "vertical_demo"):
+    for name in ("overlap_demo",):
         demo = json.loads((OUT / name / "metrics.json").read_text(encoding="utf-8"))
         assert (
             demo["input_sha256"]

@@ -1,0 +1,69 @@
+"""Small integration check: four known transforms, CPU/GPU agreement, CLI/failure paths.
+
+Run after building: python src/check_final.py [--cpu-only]. Results are local
+verification, not the same-session Colab benchmark required for the final report.
+"""
+import json
+import sys
+from pathlib import Path
+import numpy as np
+from PIL import Image
+import final_support as report
+
+folder = report.ROOT / "output/check_final_v2"
+folder.mkdir(parents=True, exist_ok=True)
+report.OUT = folder
+report.runner.command(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
+                       "-ffp-contract=off", "src/check_primitives.cpp", "src/orb.cpp", "src/matching.cpp",
+                       "-o", "build/check_primitives"], folder / "primitives_build.log")
+actual_h = np.fromstring(report.runner.command(["./build/check_primitives"], folder / "primitives.log"), sep=" ").reshape(3, 3)
+
+
+def normalize(points):
+    center = points.mean(axis=0)
+    scale = np.sqrt(2) / np.linalg.norm(points - center, axis=1).mean()
+    transform = np.eye(3)
+    transform[:2, :2] *= scale
+    transform[:2, 2] = -scale * center
+    return (points - center) * scale, transform
+
+
+i = np.arange(9)
+u, v = 100 + 75 * (i % 3), 50 + 70 * (i // 3)
+d = 1 + 0.0007 * u - 0.0004 * v
+a, ta = normalize(np.column_stack(((1.01*u + 0.08*v + 12)/d + ((i*7) % 5 - 2)*0.1,
+                                   (-0.04*u + 0.97*v - 8)/d + ((i*3) % 7 - 3)*0.07)))
+b, tb = normalize(np.column_stack((u, v)))
+design = []
+for (x, y), (u, v) in zip(a, b):
+    design += [[u, v, 1, 0, 0, 0, -u*x, -v*x, -x], [0, 0, 0, u, v, 1, -u*y, -v*y, -y]]
+_, _, vectors = np.linalg.svd(design, full_matrices=False)
+oracle_h = np.linalg.solve(ta, vectors[-1].reshape(3, 3) @ tb)
+oracle_h /= oracle_h[2, 2]
+np.testing.assert_allclose(actual_h, oracle_h, atol=1e-8, rtol=1e-8)
+print("PASS: grayscale, blur, pixel centers, descriptors, mutual matching, canvas and DLT/SVD")
+
+versions = [0] if "--cpu-only" in sys.argv else [0, 1, 2, 3]
+if versions != [0]:
+    report.correctness()
+image = folder / "flat.ppm"
+Image.new("RGB", (64, 64), (0, 0, 0)).save(image)
+checks = []
+for version in versions:
+    try:
+        report.runner.pair(image, image, folder / f"flat_v{version}", version, runs=1)
+    except RuntimeError:
+        checks.append({"test": "no_features", "version": version, "pass": True})
+    else:
+        raise AssertionError("Flat image must fail without producing a valid panorama")
+for args in (["--version", "4"], ["--version", "0.5"], ["--runs", "0"],
+             ["--threshold", "nan"], ["--unknown", "1"], ["--runs"]):
+    try:
+        report.runner.command(["./build/stitch", "missing.ppm", "missing.ppm", "unused.ppm", *args])
+    except RuntimeError:
+        checks.append({"test": "reject_invalid_cli", "arguments": args, "pass": True})
+    else:
+        raise AssertionError("Invalid arguments accepted: " + str(args))
+assert not (report.ROOT / "unused.ppm").exists()
+(folder / "checks.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
+print("PASS: synthetic CPU/GPU comparisons and failure/CLI checks" if versions != [0] else "PASS: CPU failure/CLI checks")

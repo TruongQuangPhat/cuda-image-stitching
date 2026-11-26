@@ -1,207 +1,144 @@
 # CUDA Image Stitching
 
-<p align="center">
-  <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-00599C?logo=c%2B%2B&logoColor=white">
-  <img alt="Pipeline" src="https://img.shields.io/badge/pipeline-CPU%20baseline-555555">
-  <img alt="CUDA status" src="https://img.shields.io/badge/CUDA-planned%20only-76B900?logo=nvidia&logoColor=white">
-  <img alt="Notebook" src="https://img.shields.io/badge/report-Jupyter-F37626?logo=jupyter&logoColor=white">
-  <img alt="Runtime" src="https://img.shields.io/badge/runtime-Colab%20%7C%20WSL-4285F4">
-</p>
+**Nhóm 09 — CSC14120 — Final Project**
 
-Dự án xây dựng baseline tuần tự để ghép hai ảnh có vùng chồng lấp thành panorama. Notebook đánh giá sai số hình học, chất lượng ảnh ghép và thời gian của sáu giai đoạn xử lý, từ đó đề xuất phạm vi tăng tốc GPU.
+Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V0–V5; notebook giữ cách trình bày tiếng Việt, bảng tham số và gallery như báo cáo Midterm.
 
-> **Trạng thái:** các kết quả hiện tại thuộc V0 chạy trên CPU. CUDA mới là kế hoạch; repo chưa có kernel CUDA và chưa đo speedup GPU.
+> **Dataset:** `Group09_Dataset.zip` gồm hai cảnh tự chụp (bờ sông, sân trước toà nhà — panorama điện thoại được cắt thành cặp 16:9, toạ độ cắt trong `dataset/CROPS.txt`), cặp khó vùng trời ít texture, và một cặp CMU/OpenPano làm site 3. Ảnh gốc nhỏ hơn 4K nên các mức lớn được phóng (cột `upscaled`).
 
-## Nội dung chính
+## Cách chạy trên Colab
 
-- [Notebook báo cáo](Group09_Midterm.ipynb): ảnh trước/sau khi ghép, thông số, metrics và thời gian xử lý.
-- **src/**: các module C++ của pipeline cùng mã điều phối thực nghiệm.
-- [Dataset và nguồn ảnh](#dataset): dữ liệu CMU đã chuẩn bị, xây dựng từ OpenPano.
-- [Cách chạy](#cách-chạy): Colab hoặc máy cá nhân có WSL.
+1. Mở [Group09_Final.ipynb](Group09_Final.ipynb) (bản nộp đã có outputs của lần chạy cuối, xem `Group09_Final.pdf`).
+2. Chọn runtime GPU, upload `Group09_Final_Source.zip` và `Group09_Dataset.zip` vào **Files** (hoặc điền URL HTTPS + SHA-256 của source ZIP vào cell setup), rồi **Run all**.
+3. Nếu thiếu `Group09_Dataset.zip`, notebook hỏi upload ZIP chứa `dataset/pairs.csv` và ảnh.
+4. Ô cuối lưu notebook có outputs, PDF và HTML. Phiên chưa đủ điều kiện tự động xuất `Group09_Final_Development.zip` cùng danh sách điều kiện còn thiếu.
 
-## Pipeline
+Các outputs Tesla T4 thuộc source tại thời điểm chạy. Kết quả kiểm tra source mới được lưu riêng theo [Validation](VALIDATION.md). Xem [trạng thái](FINAL_STATUS.md) để chuẩn bị bản nộp.
 
-| Bước | Phương pháp | Đầu ra |
-|---|---|---|
-| S1 — Phát hiện điểm | FAST-9 (ngưỡng 20), Harris, non-maximum suppression; tháp ảnh 8 mức, tỷ lệ 1,2, tối đa 2.000 điểm mỗi ảnh | Keypoints |
-| S2 — Mô tả điểm | Hướng intensity-centroid và rotated BRIEF 256 bit | Descriptors |
-| S3 — Ghép đặc trưng | Hamming distance vét cạn, Lowe ratio test 0,8, không cross-check | Các cặp khớp |
-| S4 — Ước lượng hình học | Normalized DLT, RANSAC 2.000 vòng, seed cố định, ngưỡng 3 px ở ảnh rộng 800 px | Homography B→A và inliers |
-| S5 — Warping | Inverse mapping và nội suy song tuyến tính | Hai ảnh trên cùng canvas |
-| S6 — Blending | Feather làm baseline; tùy chọn seam với feather bán kính 8 px và bù sáng | Panorama |
+## Phiên bản và phương pháp
 
-Pipeline chạy tuần tự trên CPU. **main.cu** là entry point tương thích với cách tổ chức mã của nhóm, nhưng được biên dịch như C++ bằng **g++**; V0 không cần **nvcc** hay CUDA runtime.
+| Phiên bản | Nội dung |
+|---|---|
+| V0 | Một luồng CPU, reference Final |
+| V1 | Tất cả sáu stage trên GPU, global-memory kernels và device sort |
+| V2 | Giữ V1; compaction corner hợp lệ trước sort |
+| V3 | Giữ V2; một warp chấm inlier mỗi RANSAC hypothesis |
+| V4 | Giữ V3; render panorama (P6) bằng FP32 thay FP64 |
+| V5 | Giữ V4; Harris (P2) cộng dồn bằng int32 chính xác thay FP64 |
 
-Homography phù hợp nhất khi cảnh gần phẳng hoặc máy ảnh chủ yếu xoay quanh cùng vị trí. Chuyển động, parallax và thay đổi phơi sáng vẫn có thể gây bóng đôi hoặc đường nối không đều.
+Cùng config: FAST-9/Harris/NMS, 8 octave scale 1,2, tối đa 2.000 keypoint/ảnh, rotated BRIEF 256 bit, Hamming ratio 0,8 với kiểm tra tương hỗ, normalized DLT với 2.000 RANSAC hypotheses, inverse bilinear warp và feather theo biên ảnh. Tọa độ keypoint theo tâm pixel thực của mỗi octave. Threshold RANSAC mặc định CLI là 3 px. Notebook scale theo input_width/800.
 
-## Đánh giá
+V0 Final có blur preprocessing, sampling xorshift theo hypothesis và feather giải tích, nên được đo lại độc lập với V0 Midterm. Mọi thay đổi này áp dụng cho cả V0–V5. Source của Midterm và `Group09_Midterm.ipynb` vẫn được giữ để tham khảo.
 
-Notebook chạy bốn cặp ảnh ở ba kích thước đầu vào (rộng 400, 800 và 1.200 px), với hai chế độ blending. Mỗi cấu hình có một lượt làm nóng và ba lượt đo, tổng cộng 72 lượt đo cho 24 cấu hình.
-
-Các số liệu gồm thời gian tiền xử lý, thời gian S1–S6, tổng thời gian, số keypoint/điểm khớp/inlier và sai số chiếu. Đọc ảnh, ghi ảnh, giải mã JPEG, biên dịch và khởi tạo tiến trình không nằm trong thời gian pipeline.
-
-Phần hình học kiểm tra bốn homography tổng hợp (tịnh tiến, xoay, đổi tỷ lệ và phối cảnh) trên lưới điểm độc lập. Ngưỡng kiểm tra nội bộ là sai số trung bình dưới 3 px và lớn nhất dưới 6 px. Kết quả này không đại diện cho mọi cảnh thực tế.
-
-Feather là baseline để phân tích CPU/GPU. Chế độ seam tìm đường nối có sai khác màu thấp và bù sáng RGB trong giới hạn 0,5–2; nếu không tìm được đường nối liên tục, chương trình dùng feather dự phòng. Giới hạn Amdahl trong notebook là ước lượng lý thuyết, không phải speedup CUDA đã đo.
-
-Bảng Feather/Seam tổng hợp thời gian toàn pipeline của bốn cặp ảnh ở ba kích thước trên; cột cuối cho biết số cấu hình áp dụng được seam. Hình so sánh trực quan dùng cặp CMU0 khó với ảnh đầu vào rộng 800 px.
-
-## Dataset
-
-Dự án dùng bốn cặp ảnh: CMU0 chuẩn, CMU1 chuẩn, CMU2 chuẩn và CMU0 khó. Mỗi cặp có ba kích thước đã chuẩn bị. Metadata nằm tại **dataset/metadata.csv** sau khi giải nén.
-
-- [Tải ImageStitching_Team_Dataset.zip](https://drive.google.com/file/d/11Nbg77zkOizdNcY5vEmlybP60KTv5NUk/view)
-- Nguồn ảnh: [OpenPano CMU, release 0.1](https://github.com/ppwwyyxx/OpenPano/releases/tag/0.1)
-- SHA-256 expected đang được cấu hình trong `src/notebook_support.py`:
+## Cấu trúc
 
 ```text
-2097dc6eeb3d339731541f94df0d3f44694b447bd6f5b9c66699559ac7269827
-```
-
-Đây là expected value của helper, chưa được đối chiếu độc lập với ZIP gốc trong đợt hardening vì ZIP không có sẵn. Các file ảnh đã giải nén không chứng minh được SHA-256 của archive; không tạo lại ZIP để thay thế bằng chứng đó. Một ZIP cụ thể chỉ được xác nhận khi hash bytes thực tế khớp expected value.
-
-Notebook kiểm tra SHA-256 trước khi giải nén. Nếu không tìm thấy dataset ở thư mục dự án hoặc thư mục cha, notebook sẽ thử tải từ Drive; trên Colab có thể chọn ZIP thủ công khi được nhắc. Thư mục **dataset/** được tạo lúc chạy và không được commit vào Git.
-
-Theo tài liệu Midterm được cung cấp, giảng viên không đưa ra cơ chế đăng ký sites riêng. Các cặp CMU là lựa chọn có ghi nguồn của nhóm; điều này không đồng nghĩa với việc giảng viên đã chính thức chấp thuận dataset.
-
-## Cách chạy
-
-### Google Colab
-
-Notebook xuất **Group09_Midterm.zip** ở cuối lần chạy. Nếu chưa có gói nguồn, chạy notebook một lần trong thư mục dự án đầy đủ trên máy cá nhân (có **src/** cạnh notebook); ZIP vừa tạo dùng làm gói đầu vào cho Colab.
-
-1. Mở **Group09_Midterm.ipynb** bằng Colab.
-2. Tải gói nguồn **Group09_Midterm.zip** vào thư mục **/content** qua **Files → Upload**. Gói cần có notebook ở thư mục gốc và thư mục **src/**.
-3. Chọn **Runtime → Run all** và chờ các ô chạy xong.
-4. Ô cuối kiểm tra tính nhất quán, lưu notebook đã chạy và tạo ZIP kết quả mới để tải xuống.
-
-Gói ZIP kết quả chứa notebook có output, mã nguồn **src/** và ảnh thử **examples/campus.png**. Mục 7 của notebook cắt ảnh này thành hai phần trái–phải có overlap rồi ghép theo chiều ngang bằng V0. Các CSV, JSON và ảnh chi tiết được lưu riêng dưới **output/v0/**; phép thử ảnh cắt nằm trong **output/v0/overlap_demo/**.
-
-### Máy cá nhân
-
-Yêu cầu:
-
-- Python 3.9 trở lên.
-- C++17: **g++** 10 trở lên hoặc **clang++** tương thích.
-- Python packages: Pillow, pandas và Jupyter.
-- Trên Windows, cần WSL với **g++**; đặt repo trên ổ đĩa cục bộ để WSL truy cập được.
-
-Cài package Python và mở notebook:
-
-```bash
-python -m pip install pillow pandas jupyter
-jupyter notebook Group09_Midterm.ipynb
-```
-
-Khi notebook chạy, helper sẽ biên dịch V0 với **-std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror**, chạy thực nghiệm và lưu kết quả dưới **output/v0/**. Không cần cài OpenCV, Eigen hay CUDA Toolkit cho baseline CPU.
-
-### Canonical build và standalone build
-
-Canonical entry point là `main.cu`: `main()` gọi `stitching::runV0()` được khai báo trong `versions.h` và định nghĩa trong `v0_stitching.cpp`. `Runner.build()` trong helper dùng đúng source list và flags sau, biên dịch `.cu` như C++:
-
-```bash
-mkdir -p build
-g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -Isrc \
-  -DSTITCHING_NO_MAIN -x c++ \
-  src/main.cu src/stb_impl.cpp src/v0_stitching.cpp src/orb.cpp \
-  src/matching.cpp src/homography.cpp src/warping.cpp src/blending.cpp \
-  -o build/v0_stitching
-```
-
-Ở native backend, helper dùng `CXX` nếu đã đặt, hoặc tìm `g++`/`clang++`; WSL backend dùng `g++`. Macro `STITCHING_NO_MAIN` loại standalone `main()` trong `v0_stitching.cpp`, để binary có đúng một `main()` từ `main.cu`.
-
-Standalone entry point vẫn được hỗ trợ: dùng cùng pipeline/CLI, bỏ `main.cu` khỏi source list và không định nghĩa `STITCHING_NO_MAIN`:
-
-```bash
-mkdir -p build
-g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -Isrc \
-  src/stb_impl.cpp src/v0_stitching.cpp src/orb.cpp src/matching.cpp \
-  src/homography.cpp src/warping.cpp src/blending.cpp \
-  -o build/v0_standalone
-```
-
-Khi compile cả `main.cu` và `v0_stitching.cpp` trong một target, cần macro như canonical command; nếu thiếu sẽ có hai định nghĩa `main()`. Không cần build system hoặc source copy thuật toán khác trong notebook.
-
-Ví dụ CLI cho ảnh PPM đã chuẩn bị:
-
-```bash
-./build/v0_stitching a.ppm b.ppm panorama.ppm metrics.json feather 3
-```
-
-Threshold của CLI tính bằng pixel ở kích thước ảnh thực tế. Notebook tự scale giá trị tham chiếu 3 px theo chiều rộng đầu vào/800; standalone binary nhận cùng tham số theo cùng quy ước.
-
-### Kết quả sinh ra
-
-```text
-output/v0/
-├── environment.json
-├── summary.csv
-├── timings.csv
-├── synthetic/
-│   └── suite.json
-└── <pair>/<resolution>/<mode>/
-    ├── panorama.png
-    ├── run_1.json
-    └── ...
-```
-
-**summary.csv** tổng hợp từng cấu hình; **timings.csv** lưu từng lượt đo; **synthetic/suite.json** lưu phép kiểm tra hình học. **build/**, **dataset/**, **output/**, ZIP và cache Python được bỏ qua bởi **.gitignore**.
-
-## Cấu trúc mã nguồn
-
-```text
+Group09_Final.ipynb
+Group09_Midterm.ipynb
+README.md
+DATASET_REPLACEMENT.md
+FINAL_STATUS.md
 src/
-├── orb.cpp / orb.h                 # S1–S2: phát hiện và mô tả đặc trưng
-├── matching.cpp / matching.h       # S3: ghép descriptors
-├── homography.cpp / homography.h   # S4: DLT và RANSAC
-├── warping.cpp / warping.h         # S5: biến đổi ảnh
-├── blending.cpp / blending.h       # S6: feather và seam
-├── v0_stitching.cpp                # Điều phối pipeline và ghi metrics
-├── main.cu                         # Entry point V0, biên dịch như C++
-├── common.h / cuda_utils.cuh       # I/O PPM và nhận diện chế độ biên dịch
-├── versions.h / stb_impl.cpp       # Entry point và I/O PPM
-├── notebook_setup.py               # Thiết lập môi trường và đọc gói nguồn trên Colab
-└── notebook_support.py             # Build, chạy đo và xuất báo cáo
+├── orb.cpp / orb.h                 # FAST, Harris, rBRIEF và baseline Midterm
+├── matching.cpp / matching.h       # Hamming, ratio test
+├── homography.cpp / homography.h   # DLT/RANSAC Midterm
+├── warping.cpp / warping.h         # Warping Midterm
+├── blending.cpp / blending.h       # Feather/seam Midterm
+├── main.cu                         # Entry point; build chọn Final hoặc Midterm
+├── pipeline.cpp / pipeline.h       # V0 Final, CLI, timing và metrics
+├── geometry.h                      # DLT/RANSAC/render primitives chung CPU/device
+├── cuda_stitching.cu               # V1–V5, mọi stage GPU
+├── common.h / cuda_utils.cuh       # I/O và compiler detection
+├── versions.h / stb_impl.cpp       # Entry point cũ và PPM RGB8
+├── v0_stitching.cpp                # Pipeline Midterm độc lập
+├── notebook_setup.py               # Bootstrap Midterm
+├── notebook_support.py             # Helper Midterm
+├── final_setup.py                  # Giải nén source và cài dependencies
+├── final_support.py                # Build/data/benchmark/export Final
+├── make_final_notebook.py          # Tạo notebook và gói source ZIP riêng
+└── check_final.py / check_primitives.cpp # Kiểm tra từng primitive, CPU–GPU và lỗi CLI
 ```
 
-**stb_impl.cpp** triển khai I/O binary P6 RGB8, với `maxval=255`. Helper Python giải mã JPEG/PNG và chuyển sang PPM trước khi gọi C++; không có mã stb được đóng gói. Thuật toán S1–S6 nằm trong các file C/C++ của `src/`, không có bản sao độc lập trong notebook.
+`build/`, `dataset/`, `output/`, ZIP và Python cache được tạo khi chạy, không track trong Git.
 
-## Source provenance và kết quả lịch sử
+## Build trên Linux/WSL
 
-`source_hashes()` tiếp tục trả raw SHA-256 của chính bytes từng file trong manifest `src/*.*`. Helper bổ sung `normalized_source_hashes()`: chỉ thay cặp byte CRLF (`0D 0A`) thành LF (`0A`) trước khi hash. CR đơn, khoảng trắng, tabs, BOM và newline cuối file được giữ nguyên. Không sửa nội dung file nguồn.
+Yêu cầu Python 3.10+, g++ C++17, NVIDIA GPU và CUDA Toolkit có nvcc/Thrust. Môi trường kiểm tra dùng CUDA Toolkit 12.6, g++ 13.3 và RTX 3060 Laptop 6 GB qua WSL. Colab cần runtime GPU. Tên GPU và bộ nhớ được lưu cùng kết quả. Canvas tối đa là mức nhỏ hơn giữa 64 Mi pixel và 8 lần diện tích ảnh đầu vào lớn hơn. GPU cấp phát theo canvas thực tế sau khi kiểm tra bộ nhớ khả dụng.
 
-| Metadata | Raw SHA-256 | SHA-256 sau quy tắc CRLF→LF |
-|---|---|---|
-| `output/v0/environment.json` | `source_sha256` | `source_sha256_lf` |
-| Notebook, `metadata.lan_chay` của lần export mới | `nguon_sha256` | `nguon_sha256_lf` |
+```bash
+python -m pip install numpy pandas pillow matplotlib ipython nbconvert weasyprint
+python -c "import sys; sys.path.insert(0, 'src'); import final_support as r; r.runner.build()"
+```
 
-Các record mới thêm `source_hash_normalization = "CRLF-to-LF-only-v1"`. Record cũ không có các field bổ sung vẫn được đọc theo raw hashes. Kiểm tra cuối lần chạy luôn yêu cầu **raw hashes khớp**; normalized hashes không cho phép bỏ qua thay đổi bytes sau khi đo. Normalized equality chỉ giải thích khác biệt line endings theo quy tắc trên, không chứng minh hai implementation tương đương về thuật toán.
+Có thể đặt `STITCH_NVCC` tới nvcc và `STITCH_NSYS` tới nsys (ví dụ bản Linux trong thư mục `target-linux-x64` của Nsight Systems cho Windows) nếu không nằm trong PATH. Helper lưu lệnh ở `build/final_build.json`, log ở `build/final_build.log` và hashes ở `build/final_build_hashes.json`. Dùng helper build trước khi chạy `check_final.py` để có provenance.
 
-Notebook đang lưu trong Git là bằng chứng của lần chạy lịch sử và có thể khác source hiện tại sau hardening. Giữ nguyên outputs/hashes gốc; không chép hashes mới vào kết quả cũ. Khi chốt source để nộp, cần chạy lại notebook top-to-bottom từ đúng `src/` đó để tạo kết quả và provenance mới. Phần diễn đạt về starter/sites đã được chỉnh lại trong notebook. Đợt chỉnh sửa Markdown này không chạy lại benchmark, không tạo số liệu hay bằng chứng thực nghiệm mới.
+Canonical CUDA build:
 
-## Nhóm
+```bash
+mkdir -p build
+nvcc -std=c++17 -O2 --fmad=false -Xcompiler=-Wall,-Wextra,-ffp-contract=off \
+  -Isrc -DSTITCHING_FINAL -DSTITCHING_NO_MAIN -DSTITCHING_CUDA \
+  src/main.cu src/cuda_stitching.cu src/pipeline.cpp src/stb_impl.cpp \
+  src/v0_stitching.cpp src/orb.cpp src/matching.cpp src/homography.cpp \
+  src/warping.cpp src/blending.cpp -o build/stitch
+```
 
-| Mã số | Thành viên | Phụ trách |
-|---|---|---|
-| 23120318 | TRƯƠNG QUANG PHÁT | S1–S2 |
-| 23120329 | CHÂU HUỲNH PHÚC | S3–S4 |
-| 23120334 | HUỲNH TẤN PHƯỚC | S5–S6 và tích hợp |
+CPU-only Final để kiểm tra khi thiếu CUDA:
 
-## Giới hạn và ghi nhận
+```bash
+python -c "import sys; sys.path.insert(0, 'src'); import final_support as r; r.runner.build(gpu=False)"
+```
 
-- V1/V2 là hướng phát triển; chưa có kernel CUDA hoặc kết quả tăng tốc GPU.
-- Giảng viên cung cấp PDF Midterm, không cung cấp Starter Notebook. Các interface **common.h**, **cuda_utils.cuh**, **versions.h**, **main.cu** và **stb_impl.cpp** do nhóm thiết kế; không có interface starter bổ sung để đối chiếu. Đây không phải tuyên bố giảng viên đã phê duyệt implementation của nhóm.
-- Sai số homography tổng hợp không bảo đảm chất lượng trên mọi ảnh thực tế; parallax và vật thể chuyển động vẫn có thể tạo bóng đôi.
-- Không tính PSNR/SSIM vì không có panorama chuẩn tương ứng cho ảnh thực tế.
+## CLI và kiểm tra
 
-## Tài liệu tham khảo
+```bash
+./build/stitch left.ppm right.ppm panorama.ppm --version 0 --runs 5
+./build/stitch left.ppm right.ppm panorama.ppm --version 5 --runs 5 --metrics result.json
+python src/check_final.py
+```
 
-- Rublee et al. (2011), *ORB: An efficient alternative to SIFT*; Rosten & Drummond (2006), *Machine learning for high-speed corner detection*.
-- Lowe (2004), *Distinctive Image Features from Scale-Invariant Keypoints*.
-- Hartley & Zisserman (2004), *Multiple View Geometry in Computer Vision*.
-- Fischler & Bolles (1981), *Random Sample Consensus*.
-- Szeliski (2022), *Computer Vision: Algorithms and Applications*, 2nd edition.
-- [Mã nguồn nền tảng của nhóm](https://github.com/TruongQuangPhat/cuda-image-stitching) và [OpenPano](https://github.com/ppwwyyxx/OpenPano/releases/tag/0.1).
+CLI dùng binary P6 RGB8, maxval=255. Helper tự giải mã JPEG/PNG của dataset và chuyển thành PPM trước timing. `--runs` mặc định 5, có một warm-up trong cùng tiến trình. `--trace trace.json` xuất fingerprint grayscale và pyramid, keypoint, descriptor và matches bên ngoài E2E. Output gồm panorama và JSON chứa raw timings, H B→A, counts và GPU/runtime metadata. Helper lưu thêm `measurement.json` để kiểm tra source, binary, phiên đo, input và các đầu ra so sánh.
 
----
-<p align="center"><sub>Group09 · Midterm · V0 CPU</sub></p>
+CPU clock là high_resolution_clock; GPU stage/transfer dùng CUDA events. E2E loại disk I/O, gồm allocation/work/output về host, không gồm teardown sau khi output sẵn sàng. `kernel_ms` là tổng khoảng events stage, gồm dispatch/Thrust gaps; Nsight trace mới tách duration từng kernel. V2/V3 đo riêng scalar count transfer trong compaction. Bảng báo mean/min/std, speedup so V0 và bản trước; failure được lưu, không gán timing giả.
+
+```text
+output/final/
+├── environment.json, inputs.csv, correctness.csv
+├── timings_v0.csv ... timings_v5.csv
+├── checks_v*.json, failures_v*.json
+├── summary.csv, comparison.csv, comparison.png, breakdown.png
+├── profiling/, readiness.json       # Nsight V1–V5 (kernel, transfer, CUDA API), điều kiện còn thiếu
+└── <pair>/<resolution>/v<0..5>/     # Panorama, raw metrics, trace, provenance và run.log
+```
+
+## Gói source riêng và xuất báo cáo
+
+Khi sửa source trước benchmark, cập nhật gói ZIP đi kèm notebook:
+
+```bash
+python src/make_final_notebook.py --archive-only
+```
+
+Lệnh này cập nhật ZIP source và khung notebook trong ZIP, giữ lượt chạy Colab đã lưu. Ghim SHA-256 của đúng ZIP đã phát hành vào cell setup của notebook nộp rồi đo lại từ đầu.
+
+PDF được xuất từ notebook có outputs bằng nbconvert/WeasyPrint. Trên Linux cần Pango; Colab setup tự cài nếu thiếu. Sau Run all, nhóm vẫn phải mở PDF kiểm tra bố cục/bảng/ảnh. Gói kết quả chứa cả `Group09_Final_Source.zip`, source, README, hướng dẫn thay dataset, notebook/PDF, CSV/JSON/log và charts. HTML và ảnh panorama đầy đủ vẫn được giữ cạnh báo cáo/trong output/final/; không đóng lặp toàn bộ PNG/PPM vào ZIP. Gallery đã nằm trong notebook và PDF.
+
+## Slide
+
+`slides/` chứa slide Beamer: `python slides/make_figures.py` sinh hình/bảng/số liệu từ `output/final/`, rồi `cd slides && latexmk -xelatex main.tex` (không có Perl thì chạy `xelatex main.tex` hai lần).
+
+## Nhóm, video và integrity
+
+| MSSV | Thành viên |
+|---|---|
+| 23120318 | TRƯƠNG QUANG PHÁT |
+| 23120329 | CHÂU HUỲNH PHÚC |
+| 23120334 | HUỲNH TẤN PHƯỚC |
+
+**Video:** chưa có; nhóm quay 20–30 phút, upload YouTube Unlisted, thêm link ở đây và trong notebook. Không upload video lên Moodle.
+
+Phần triển khai/tài liệu Final có hỗ trợ OpenAI Codex và Anthropic Claude để phát triển code (gồm V4/V5), debugging, thiết kế kiểm tra, notebook và slide. Nhóm chịu trách nhiệm kiểm chứng, sửa và giải thích được code trong bảo vệ. Đóng góp cá nhân trong notebook là đề xuất cần nhóm xác nhận.
+
+Nguồn phương pháp: Rublee et al. (ORB, 2011), Rosten & Drummond (FAST, 2006), Lowe (ratio test, 2004), Hartley & Zisserman (normalized DLT, 2004), Fischler & Bolles (RANSAC, 1981), Golub & Van Loan (Jacobi, 2013), Szeliski (warping/blending, 2022). Xem khai báo tại module và References trong notebook.
+
+Nguồn cặp site 3: [OpenPano CMU release 0.1](https://github.com/ppwwyyxx/OpenPano/releases/tag/0.1). Thư viện GPU: [NVIDIA CCCL/Thrust](https://nvidia.github.io/cccl/); timing theo [CUDA asynchronous execution/events](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html).
