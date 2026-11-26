@@ -18,6 +18,7 @@ struct GrayImage {
 };
 
 struct Keypoint {
+    // Coordinates use original-image pixel centers; pyramid maps include half pixels.
     float x = 0.0f;
     float y = 0.0f;
     float size = 0.0f;       // Nominal patch diameter in original-image pixels.
@@ -81,5 +82,9 @@ DescriptionResult describe(const DetectionResult& detection,
 // Call detect() and describe() separately for per-stage timing.
 DescriptionResult extract(const GrayImage& grayscale,
                           const Config& config = Config{});
+
+// Final CPU/CUDA share the same binomial filter and fixed BRIEF pattern.
+GrayImage smooth(const GrayImage& image);
+std::array<int, 1024> patternCoordinates();
 
 }

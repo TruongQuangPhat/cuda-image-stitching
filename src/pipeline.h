@@ -1,0 +1,43 @@
+// Final pipeline contract; the Midterm modules remain usable independently.
+#pragma once
+#include "common.h"
+#include "geometry.h"
+#include "matching.h"
+#include <array>
+#include <cstdint>
+#include <string>
+
+namespace stitching {
+inline std::uint64_t hashBytes(const std::uint8_t* bytes, std::size_t count) {
+    std::uint64_t hash = 14695981039346656037ull;
+    for (std::size_t i = 0; i < count; ++i) { hash ^= bytes[i]; hash *= 1099511628211ull; }
+    return hash;
+}
+struct PipelineConfig {
+    int version = 0;
+    int runs = 5;
+    double threshold = 3.0;
+    bool trace = false;
+};
+struct PipelineResult {
+    warping::RgbImage panorama;
+    std::array<double, 6> stage_ms{};
+    double kernel_ms = 0, h2d_ms = 0, d2h_ms = 0, e2e_ms = 0;
+    std::array<double, 9> H{};
+    int keypoints_a = 0, keypoints_b = 0, matches = 0, inliers = 0;
+    double reprojection_px = 0;
+    orb::DescriptionResult features_a, features_b;
+    std::vector<matching::Match> match_list;
+    std::uint64_t grayscale_hash_a = 0, grayscale_hash_b = 0;
+    std::vector<std::uint64_t> pyramid_hashes_a, pyramid_hashes_b;
+};
+std::string canvasError(const geometry::Canvas&);
+PipelineResult sequential(const warping::RgbImage&, const warping::RgbImage&,
+                          const PipelineConfig&);
+#ifdef STITCHING_CUDA
+PipelineResult cudaPipeline(const warping::RgbImage&, const warping::RgbImage&,
+                            const PipelineConfig&);
+std::string cudaEnvironment();
+#endif
+int runFinal(int argc, char** argv);
+} // namespace stitching

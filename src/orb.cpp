@@ -222,7 +222,7 @@ float harrisScore(const GrayImage& image, int x, int y, float k) {
 // Only the highest FAST score survives in its 3x3 neighborhood.
 // Equal-score ties are broken deterministically by pixel scan order.
 std::vector<Keypoint> detectLevel(const PyramidLevel& level, int octave,
-                                  const Config& c) {
+                                  const Config& c, int original_width, int original_height) {
     const auto& image = level.image;
     const int margin = std::max(c.edge_threshold, 4);
     if (margin > (image.width - 1) / 2 ||
@@ -255,7 +255,10 @@ std::vector<Keypoint> detectLevel(const PyramidLevel& level, int octave,
                 }
             }
             if (!is_max) continue;
-            candidates.push_back({x * level.scale, y * level.scale,
+            // Match resizeBilinear's pixel-center map, including rounded axis sizes.
+            const float original_x = (x + 0.5f) * (static_cast<float>(original_width) / image.width) - 0.5f;
+            const float original_y = (y + 0.5f) * (static_cast<float>(original_height) / image.height) - 0.5f;
+            candidates.push_back({original_x, original_y,
                                   c.patch_size * level.scale,
                                   harrisScore(image, x, y, c.harris_k),
                                   0.0f, octave});
@@ -359,7 +362,8 @@ DetectionResult detect(const GrayImage& grayscale, const Config& config) {
     std::vector<std::vector<Keypoint>> candidates(num_levels);
     std::vector<std::size_t> taken(num_levels, 0);
     for (int level = 0; level < num_levels; ++level) {
-        candidates[level] = detectLevel(output.pyramid[level], level, config);
+        candidates[level] = detectLevel(output.pyramid[level], level, config,
+                                        grayscale.width, grayscale.height);
         taken[level] = std::min(candidates[level].size(),
                                 static_cast<std::size_t>(level_quotas[level]));
     }
@@ -495,14 +499,14 @@ Descriptor computeDescriptor(const GrayImage& blurred, int cx, int cy,
 
 // Validate external keypoints before sampling their descriptor patches.
 std::pair<int, int> keypointInLevel(const Keypoint& kp,
-                                    const PyramidLevel& level) {
+                                    const PyramidLevel& level, int original_width, int original_height) {
     validateImage(level.image);
     if (!(level.scale > 0.0f) || !std::isfinite(level.scale) ||
         !std::isfinite(kp.x) || !std::isfinite(kp.y)) {
         throw std::invalid_argument("Invalid keypoint or pyramid scale");
     }
-    const double x = static_cast<double>(kp.x) / level.scale;
-    const double y = static_cast<double>(kp.y) / level.scale;
+    const double x = (static_cast<double>(kp.x) + 0.5) * level.image.width / original_width - 0.5;
+    const double y = (static_cast<double>(kp.y) + 0.5) * level.image.height / original_height - 0.5;
     if (x < kPatchRadius + 1 || y < kPatchRadius + 1 ||
         x >= level.image.width - kPatchRadius - 1 ||
         y >= level.image.height - kPatchRadius - 1) {
@@ -525,6 +529,8 @@ DescriptionResult describe(const DetectionResult& detection,
     output.keypoints = detection.keypoints;
     output.descriptors.reserve(output.keypoints.size());
     if (output.keypoints.empty()) return output;
+    const auto& original = detection.pyramid.front().image;
+    validateImage(original);
 
     // One smoothed image per occupied octave; reuse it across descriptors.
     std::vector<GrayImage> blurred(detection.pyramid.size());
@@ -537,7 +543,7 @@ DescriptionResult describe(const DetectionResult& detection,
         }
         const std::size_t octave = static_cast<std::size_t>(kp.octave);
         const auto& level = detection.pyramid[octave];
-        const auto [cx, cy] = keypointInLevel(kp, level);
+        const auto [cx, cy] = keypointInLevel(kp, level, original.width, original.height);
         if (!built[octave]) {
             blurred[octave] = blur5x5(level.image);
             built[octave] = true;
@@ -553,6 +559,21 @@ DescriptionResult extract(const GrayImage& grayscale, const Config& config) {
     validateDescriptionConfig(config);
     auto detection = detect(grayscale, config);
     return describe(detection, config);
+}
+
+GrayImage smooth(const GrayImage& image) {
+    validateImage(image);
+    return blur5x5(image);
+}
+
+std::array<int, 1024> patternCoordinates() {
+    std::array<int, 1024> values{};
+    const auto& pattern = briefPattern();
+    for (int i = 0; i < 256; ++i) {
+        values[i*4] = pattern[i].a.x; values[i*4+1] = pattern[i].a.y;
+        values[i*4+2] = pattern[i].b.x; values[i*4+3] = pattern[i].b.y;
+    }
+    return values;
 }
 
 } // namespace stitching::orb

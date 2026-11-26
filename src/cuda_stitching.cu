@@ -1,0 +1,488 @@
+// V1: straightforward GPU stages. V2 compacts corners before sorting; V3 adds warp RANSAC scoring;
+// V4 renders the panorama in FP32 instead of FP64; V5 accumulates Harris sums in exact int32.
+// Algorithms match orb.cpp / matching.cpp and the shared geometry.h reference.
+#include "pipeline.h"
+#include "geometry.h"
+#include <cuda_runtime.h>
+#include <thrust/execution_policy.h>
+#include <thrust/sequence.h>
+#include <thrust/sort.h>
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+
+namespace stitching {
+namespace {
+using namespace geometry;
+void check(cudaError_t status) {
+    if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
+}
+template<class T> struct Buffer {
+    T* p = nullptr;
+    explicit Buffer(std::size_t count) { check(cudaMalloc(reinterpret_cast<void**>(&p),count*sizeof(T))); }
+    ~Buffer() { if (p) cudaFree(p); }
+    Buffer(const Buffer&) = delete;
+    Buffer& operator=(const Buffer&) = delete;
+};
+struct Timer {
+    cudaEvent_t start{}, stop{};
+    Timer() { check(cudaEventCreate(&start)); check(cudaEventCreate(&stop)); }
+    ~Timer() { cudaEventDestroy(start); cudaEventDestroy(stop); }
+    template<class F> double measure(F operation) {
+        check(cudaEventRecord(start)); operation(); check(cudaGetLastError());
+        check(cudaEventRecord(stop)); check(cudaEventSynchronize(stop));
+        float time = 0; check(cudaEventElapsedTime(&time,start,stop)); return time;
+    }
+};
+struct Feature { float x, y, response, angle; int octave, valid, preferred; };
+struct Descriptor { unsigned words[8]; };
+struct Match { int a, b, distance, second; };
+struct Status { int na = 0, nb = 0, nm = 0; Model model; Canvas canvas; };
+struct Level {
+    int width, height; float scale;
+    Buffer<unsigned char> pixels;
+    Level(int w, int h, float s): width(w), height(h), scale(s), pixels(static_cast<std::size_t>(w)*h) {}
+};
+struct DeviceImage {
+    int width, height;
+    Buffer<unsigned char> rgb;
+    std::vector<std::unique_ptr<Level>> levels;
+    Buffer<Feature> candidates{8*kFeatures}, features{kFeatures};
+    Buffer<Descriptor> descriptors{kFeatures};
+    DeviceImage(int w, int h): width(w), height(h), rgb(static_cast<std::size_t>(w)*h*3) {
+        levels.emplace_back(std::make_unique<Level>(w,h,1));
+        for (int i = 1; i < 8; ++i) {
+            const float scale = std::pow(1.2f,static_cast<float>(i));
+            const int lw = static_cast<int>(std::lround(w/scale)), lh = static_cast<int>(std::lround(h/scale));
+            if (31 > (lw-1)/2 || 31 > (lh-1)/2) break;
+            levels.emplace_back(std::make_unique<Level>(lw,lh,scale));
+        }
+    }
+};
+__device__ int bounded(int x, int high) { return x < 0 ? 0 : (x > high ? high : x); }
+__global__ void grayscale(const unsigned char* rgb, unsigned char* gray, int n) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i < n) gray[i] = (77*rgb[i*3]+150*rgb[i*3+1]+29*rgb[i*3+2]+128)>>8;
+}
+__global__ void blur(const unsigned char* src, unsigned char* out, int width, int height) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= width*height) return;
+    const int weights[5] = {1,4,6,4,1};
+    const int x = i%width, y = i/width;
+    int sum = 0;
+    for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx)
+        sum += weights[dx+2]*weights[dy+2]*src[bounded(y+dy,height-1)*width+bounded(x+dx,width-1)];
+    out[i] = static_cast<unsigned char>((sum+128)/256);
+}
+__global__ void resize(const unsigned char* src, int width, int height, unsigned char* out, int w, int h) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= w*h) return;
+    const float sx = fmaxf(0,(i%w+0.5f)*(static_cast<float>(width)/w)-0.5f);
+    const float sy = fmaxf(0,(i/w+0.5f)*(static_cast<float>(height)/h)-0.5f);
+    const int x0 = min(static_cast<int>(sx),width-1), y0 = min(static_cast<int>(sy),height-1);
+    const int x1 = min(x0+1,width-1), y1 = min(y0+1,height-1);
+    const float fx = sx-x0, fy = sy-y0;
+    const float a = src[y0*width+x0]*(1-fx)+src[y0*width+x1]*fx;
+    const float b = src[y1*width+x0]*(1-fx)+src[y1*width+x1]*fx;
+    out[i] = static_cast<unsigned char>(lroundf(a*(1-fy)+b*fy));
+}
+__global__ void fast(const unsigned char* image, unsigned char* scores, int width, int height) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= width*height) return;
+    const int x = i%width, y = i/width;
+    scores[i] = 0;
+    if (x < 31 || y < 31 || x >= width-31 || y >= height-31) return;
+    const int cx[16] = {0,1,2,3,3,3,2,1,0,-1,-2,-3,-3,-3,-2,-1};
+    const int cy[16] = {-3,-3,-2,-1,0,1,2,3,3,3,2,1,0,-1,-2,-3};
+    int difference[16], best = 0;
+    unsigned bright = 0, dark = 0;
+    for (int j = 0; j < 16; ++j) {
+        difference[j] = static_cast<int>(image[(y+cy[j])*width+x+cx[j]])-image[i];
+        if (difference[j] > 20) bright |= 1u<<j;
+        if (difference[j] < -20) dark |= 1u<<j;
+    }
+    bright |= bright<<16; dark |= dark<<16;
+    bool corner = false;
+    for (int j = 0; j < 16; ++j) if (((bright>>j)&511u) == 511u || ((dark>>j)&511u) == 511u) corner = true;
+    if (!corner) return;
+    for (int start = 0; start < 16; ++start) {
+        int high = 255, low = 255;
+        for (int j = 0; j < 9; ++j) { high = min(high,difference[(start+j)&15]); low = min(low,-difference[(start+j)&15]); }
+        best = max(best,max(high,low));
+    }
+    scores[i] = static_cast<unsigned char>(best);
+}
+__global__ void harrisNms(const unsigned char* image, const unsigned char* scores,
+                          float* response, int width, int height, bool integer_sums) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= width*height) return;
+    response[i] = -FLT_MAX;
+    const int x = i%width, y = i/width, score = scores[i];
+    if (!score) return;
+    for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+        if (!dx && !dy) continue;
+        const int other = scores[(y+dy)*width+x+dx];
+        if (other > score || (other == score && (dy < 0 || (dy == 0 && dx < 0)))) return;
+    }
+    const int weight[7] = {1,6,15,20,15,6,1};
+    if (integer_sums) {
+        // V5: sum(W*Dx^2) <= 4096*255^2 fits int32 exactly; scale once instead of 49 FP64 steps.
+        int sxx = 0, syy = 0, sxy = 0;
+        for (int dy = -3; dy <= 3; ++dy) for (int dx = -3; dx <= 3; ++dx) {
+            const int p = (y+dy)*width+x+dx, w = weight[dx+3]*weight[dy+3];
+            const int gx = static_cast<int>(image[p+1])-image[p-1], gy = static_cast<int>(image[p+width])-image[p-width];
+            sxx += w*gx*gx; syy += w*gy*gy; sxy += w*gx*gy;
+        }
+        const double scale = 4096.0*510.0*510.0, xx = sxx/scale, yy = syy/scale, xy = sxy/scale;
+        response[i] = static_cast<float>(xx*yy-xy*xy-static_cast<double>(0.04f)*(xx+yy)*(xx+yy));
+        return;
+    }
+    double xx = 0, yy = 0, xy = 0;
+    for (int dy = -3; dy <= 3; ++dy) for (int dx = -3; dx <= 3; ++dx) {
+        const int p = (y+dy)*width+x+dx;
+        const double gx = (static_cast<int>(image[p+1])-image[p-1])/510.0;
+        const double gy = (static_cast<int>(image[p+width])-image[p-width])/510.0;
+        const double w = weight[dx+3]*weight[dy+3]/4096.0;
+        xx += w*gx*gx; yy += w*gy*gy; xy += w*gx*gy;
+    }
+    response[i] = static_cast<float>(xx*yy-xy*xy-static_cast<double>(0.04f)*(xx+yy)*(xx+yy));
+}
+struct ResponseOrder {
+    const float* response;
+    __host__ __device__ bool operator()(int a, int b) const {
+        return response[a] != response[b] ? response[a] > response[b] : a < b;
+    }
+};
+__global__ void compactCorners(const float* response, int* indices, int* count, int size) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i < size && response[i] != -FLT_MAX) indices[atomicAdd(count,1)] = i;
+}
+__global__ void candidates(const int* indices, const float* response, Feature* out,
+                           int width, int height, int original_width, int original_height,
+                           int size, int octave, int quota) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= kFeatures) return;
+    const int p = i < size ? indices[i] : 0;
+    const bool valid = i < size && response[p] != -FLT_MAX;
+    const float x = (p%width + 0.5f) * (static_cast<float>(original_width) / width) - 0.5f;
+    const float y = (p/width + 0.5f) * (static_cast<float>(original_height) / height) - 0.5f;
+    out[i] = {x,y,response[p],0,octave,valid,i < quota};
+}
+struct FeatureOrder {
+    bool selection;
+    __host__ __device__ bool operator()(const Feature& a, const Feature& b) const {
+        if (a.valid != b.valid) return a.valid > b.valid;
+        if (selection && a.preferred != b.preferred) return a.preferred > b.preferred;
+        if (!selection && a.octave != b.octave) return a.octave < b.octave;
+        if (a.response != b.response) return a.response > b.response;
+        if (a.octave != b.octave) return a.octave < b.octave;
+        if (a.y != b.y) return a.y < b.y;
+        return a.x < b.x;
+    }
+};
+__global__ void countFeatures(const Feature* a, const Feature* b, Status* status) {
+    if (threadIdx.x || blockIdx.x) return;
+    status->na = 0; status->nb = 0; status->nm = 0;
+    for (int i = 0; i < kFeatures; ++i) { status->na += a[i].valid; status->nb += b[i].valid; }
+}
+__global__ void describe(const unsigned char* image, const unsigned char* smoothed,
+                         int width, int height, int original_width, int original_height,
+                         int octave, const int* pattern,
+                         Feature* features, Descriptor* descriptors) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= kFeatures || !features[i].valid || features[i].octave != octave) return;
+    auto& k = features[i];
+    const int cx = static_cast<int>(lround((static_cast<double>(k.x)+0.5)*width/original_width-0.5));
+    const int cy = static_cast<int>(lround((static_cast<double>(k.y)+0.5)*height/original_height-0.5));
+    long long m10 = 0, m01 = 0;
+    for (int dy = -15; dy <= 15; ++dy) {
+        const int limit = static_cast<int>(floor(sqrt(static_cast<double>(225-dy*dy))));
+        for (int dx = -limit; dx <= limit; ++dx) {
+            const int pixel = image[(cy+dy)*width+cx+dx]; m10 += dx*pixel; m01 += dy*pixel;
+        }
+    }
+    k.angle = m10 || m01 ? atan2f(static_cast<float>(m01),static_cast<float>(m10)) : 0;
+    const float cs = cosf(k.angle), sn = sinf(k.angle);
+    Descriptor descriptor{};
+    for (int bit = 0; bit < 256; ++bit) {
+        const int ax = static_cast<int>(lroundf(cs*pattern[bit*4]-sn*pattern[bit*4+1]));
+        const int ay = static_cast<int>(lroundf(sn*pattern[bit*4]+cs*pattern[bit*4+1]));
+        const int bx = static_cast<int>(lroundf(cs*pattern[bit*4+2]-sn*pattern[bit*4+3]));
+        const int by = static_cast<int>(lroundf(sn*pattern[bit*4+2]+cs*pattern[bit*4+3]));
+        if (smoothed[(cy+ay)*width+cx+ax] < smoothed[(cy+by)*width+cx+bx]) descriptor.words[bit/32] |= 1u<<(bit%32);
+    }
+    descriptors[i] = descriptor;
+}
+__device__ int hamming(const Descriptor& a, const Descriptor& b) {
+    int sum = 0;
+    for (int i = 0; i < 8; ++i) sum += __popc(a.words[i]^b.words[i]);
+    return sum;
+}
+__device__ void nearest(int d, int j, int& first, int& second, int& best) {
+    if (d < first) { second = first; first = d; best = j; }
+    else if (d < second) second = d;
+}
+__global__ void matchBasic(const Descriptor* a, const Descriptor* b, const Status* status, Match* out) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= kFeatures) return;
+    int first = 257, second = 257, best = -1;
+    if (i < status->na && status->nb >= 2)
+        for (int j = 0; j < status->nb; ++j) nearest(hamming(a[i],b[j]),j,first,second,best);
+    out[i] = {i,second > 0 && first < 0.8f*second ? best : -1,first,second};
+}
+__global__ void reverseNearest(const Descriptor* a, const Descriptor* b, const Status* status, int* reverse) {
+    const int j = blockIdx.x*blockDim.x+threadIdx.x;
+    if (j >= status->nb) return;
+    int best = -1, distance = 257;
+    for (int i = 0; i < status->na; ++i) {
+        const int d = hamming(a[i],b[j]);
+        if (d < distance) { distance = d; best = i; }
+    }
+    reverse[j] = best;
+}
+__global__ void gather(const Match* matches, Match* compact, PointPair* points,
+                       const Feature* a, const Feature* b, const int* reverse, Status* status) {
+    if (threadIdx.x || blockIdx.x) return;
+    int n = 0;
+    for (int i = 0; i < status->na; ++i) if (matches[i].b >= 0 && reverse[matches[i].b] == i) {
+        const auto m = matches[i]; compact[n] = m;
+        points[n++] = {a[m.a].x,a[m.a].y,b[m.b].x,b[m.b].y};
+    }
+    status->nm = n;
+}
+__global__ void hypotheses(const PointPair* points, const Status* status, Model* models,
+                           double threshold, bool separate_scoring) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= kIterations) return;
+    Model model = hypothesis(points,status->nm,i);
+    if (!separate_scoring) score(model,points,status->nm,threshold);
+    models[i] = model;
+}
+__global__ void scoreWarps(const PointPair* points, const Status* status, Model* models, double threshold) {
+    const int lane = threadIdx.x&31, i = (blockIdx.x*blockDim.x+threadIdx.x)/32;
+    if (i >= kIterations || models[i].count < 0) return;
+    int count = 0; double sum = 0;
+    for (int j = lane; j < status->nm; j += 32) {
+        const double e = error(models[i].h,points[j]);
+        if (isInlier(e,threshold)) { ++count; sum = accumulateError(sum,e); }
+    }
+    for (int offset = 16; offset; offset /= 2) {
+        count += __shfl_down_sync(0xffffffff,count,offset);
+        sum = accumulateError(sum,__shfl_down_sync(0xffffffff,sum,offset));
+    }
+    if (!lane) { models[i].count = count; models[i].error = sum; }
+}
+__global__ void selectModel(Model* models, PointPair* points, Status* status, int* inliers,
+                            double threshold, int aw, int ah, int bw, int bh) {
+    if (threadIdx.x || blockIdx.x) return;
+    Model best;
+    for (int i = 0; i < kIterations; ++i) if (better(models[i],best)) best = models[i];
+    status->canvas = finalizeRefinement(best,points,status->nm,threshold,inliers,aw,ah,bw,bh);
+    status->model = best;
+}
+__global__ void render(const unsigned char* a, int aw, int ah, const unsigned char* b, int bw, int bh,
+                       const Status* status, unsigned char* output) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    const auto c = status->canvas;
+    if (i < c.width*c.height) renderPixel(a,aw,ah,b,bw,bh,c,i,output);
+}
+// V4: same inverse bilinear warp + analytic feather as renderPixel, in FP32.
+// Consumer GPUs run FP64 at 1/32-1/64 of FP32 rate; output is checked against V0 (MAE <= 1).
+__device__ bool sampleF(const unsigned char* rgb, int width, int height, float x, float y, float* color, float& weight) {
+    const float eps = 64*FLT_EPSILON*fmaxf(width,height);
+    if (x < -eps || y < -eps || x > width-1+eps || y > height-1+eps) return false;
+    x = fminf(fmaxf(x,0.f),width-1.f); y = fminf(fmaxf(y,0.f),height-1.f);
+    const int x0 = static_cast<int>(x), y0 = static_cast<int>(y);
+    const int x1 = x0+1 < width ? x0+1 : x0, y1 = y0+1 < height ? y0+1 : y0;
+    const float fx = x-x0, fy = y-y0;
+    const unsigned char *p00 = rgb+(y0*width+x0)*3, *p01 = rgb+(y0*width+x1)*3;
+    const unsigned char *p10 = rgb+(y1*width+x0)*3, *p11 = rgb+(y1*width+x1)*3;
+    for (int ch = 0; ch < 3; ++ch) {
+        const float top = (1-fx)*p00[ch]+fx*p01[ch], bottom = (1-fx)*p10[ch]+fx*p11[ch];
+        color[ch] = rintf((1-fy)*top+fy*bottom);
+    }
+    weight = fminf(fminf(x+1,width-x),fminf(y+1,height-y));
+    return true;
+}
+__global__ void renderFp32(const unsigned char* a, int aw, int ah, const unsigned char* b, int bw, int bh,
+                           const Status* status, unsigned char* output) {
+    const int i = blockIdx.x*blockDim.x+threadIdx.x;
+    const int width = status->canvas.width;
+    if (i >= width*status->canvas.height) return;
+    float h[9];
+    for (int k = 0; k < 9; ++k) h[k] = static_cast<float>(status->canvas.inverse.v[k]);
+    const float x = static_cast<float>(i%width)+static_cast<float>(status->canvas.left);
+    const float y = static_cast<float>(i/width)+static_cast<float>(status->canvas.top);
+    float ca[3]{}, cb[3]{}, wa = 0, wb = 0;
+    const bool va = sampleF(a,aw,ah,x,y,ca,wa);
+    const float d = h[6]*x+h[7]*y+h[8], s = fabsf(h[6]*x)+fabsf(h[7]*y)+fabsf(h[8]);
+    const bool vb = isfinite(d) && fabsf(d) > 64*FLT_EPSILON*s
+        && sampleF(b,bw,bh,(h[0]*x+h[1]*y+h[2])/d,(h[3]*x+h[4]*y+h[5])/d,cb,wb);
+    for (int ch = 0; ch < 3; ++ch) {
+        const float value = va && vb ? (wa*ca[ch]+wb*cb[ch])/(wa+wb) : (va ? ca[ch] : (vb ? cb[ch] : 0));
+        output[i*3+ch] = static_cast<unsigned char>(fminf(fmaxf(rintf(value),0.f),255.f));
+    }
+}
+
+std::vector<int> quotas(int levels) {
+    std::vector<int> counts(levels), order(levels); std::vector<double> remainder(levels);
+    double total = 0;
+    for (int i = 0; i < levels; ++i) { remainder[i] = std::pow(static_cast<double>(1.2f),-i); total += remainder[i]; }
+    int used = 0;
+    for (int i = 0; i < levels; ++i) {
+        const double exact = kFeatures*remainder[i]/total;
+        counts[i] = static_cast<int>(floor(exact)); remainder[i] = exact-counts[i]; used += counts[i]; order[i] = i;
+    }
+    std::sort(order.begin(),order.end(),[&](int a, int b) { return remainder[a] != remainder[b] ? remainder[a] > remainder[b] : a < b; });
+    for (int i = 0; i < kFeatures-used; ++i) ++counts[order[i]];
+    return counts;
+}
+void detection(DeviceImage& image, unsigned char* temporary, unsigned char* scores, float* response,
+               int* indices, int* kept, int version, double& control_ms) {
+    const auto quota = quotas(static_cast<int>(image.levels.size())); // Config only, independent of image pixels.
+    for (std::size_t i = 0; i < image.levels.size(); ++i) {
+        const auto& level = *image.levels[i]; const int n = level.width*level.height;
+        if (i) {
+            const auto& prev = *image.levels[i-1];
+            blur<<<(prev.width*prev.height+255)/256,256>>>(prev.pixels.p,temporary,prev.width,prev.height);
+            resize<<<(n+255)/256,256>>>(temporary,prev.width,prev.height,level.pixels.p,level.width,level.height);
+        }
+        fast<<<(n+255)/256,256>>>(level.pixels.p,scores,level.width,level.height);
+        harrisNms<<<(n+255)/256,256>>>(level.pixels.p,scores,response,level.width,level.height,version >= 5);
+        int candidate_count = n;
+        if (version >= 2) {
+            check(cudaMemsetAsync(kept,0,sizeof(int)));
+            compactCorners<<<(n+255)/256,256>>>(response,indices,kept,n);
+            Timer transfer;
+            control_ms += transfer.measure([&] { check(cudaMemcpyAsync(&candidate_count,kept,sizeof(int),cudaMemcpyDeviceToHost)); });
+        } else thrust::sequence(thrust::device,indices,indices+n);
+        thrust::sort(thrust::device,indices,indices+candidate_count,ResponseOrder{response});
+        candidates<<<(kFeatures+255)/256,256>>>(indices,response,image.candidates.p+i*kFeatures,
+            level.width,level.height,image.width,image.height,candidate_count,static_cast<int>(i),quota[i]);
+    }
+    thrust::sort(thrust::device,image.candidates.p,image.candidates.p+image.levels.size()*kFeatures,FeatureOrder{true});
+    check(cudaMemcpyAsync(image.features.p,image.candidates.p,kFeatures*sizeof(Feature),cudaMemcpyDeviceToDevice));
+    thrust::sort(thrust::device,image.features.p,image.features.p+kFeatures,FeatureOrder{false});
+}
+void description(DeviceImage& image, unsigned char* temporary, const int* pattern) {
+    for (std::size_t i = 0; i < image.levels.size(); ++i) {
+        const auto& l = *image.levels[i];
+        blur<<<(l.width*l.height+255)/256,256>>>(l.pixels.p,temporary,l.width,l.height);
+        describe<<<(kFeatures+127)/128,128>>>(l.pixels.p,temporary,l.width,l.height,image.width,image.height,
+            static_cast<int>(i),pattern,image.features.p,image.descriptors.p);
+    }
+}
+void readFeatures(DeviceImage& image, int count, orb::DescriptionResult& output) {
+    std::vector<Feature> features(count); std::vector<Descriptor> descriptors(count);
+    check(cudaMemcpy(features.data(),image.features.p,count*sizeof(Feature),cudaMemcpyDeviceToHost));
+    check(cudaMemcpy(descriptors.data(),image.descriptors.p,count*sizeof(Descriptor),cudaMemcpyDeviceToHost));
+    for (int i = 0; i < count; ++i) {
+        const auto& f = features[i];
+        output.keypoints.push_back({f.x,f.y,31*image.levels[f.octave]->scale,f.response,f.angle,f.octave});
+        orb::Descriptor d; std::memcpy(d.bytes.data(),descriptors[i].words,32); output.descriptors.push_back(d);
+    }
+}
+void readPyramidHashes(const DeviceImage& image, std::vector<std::uint64_t>& hashes) {
+    for (const auto& level : image.levels) {
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(level->width)*level->height);
+        check(cudaMemcpy(pixels.data(),level->pixels.p,pixels.size(),cudaMemcpyDeviceToHost));
+        hashes.push_back(hashBytes(pixels.data(),pixels.size()));
+    }
+}
+std::uint64_t readGrayscaleHash(const DeviceImage& image, unsigned char* scratch) {
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(image.width)*image.height);
+    const int n = static_cast<int>(pixels.size());
+    grayscale<<<(n+255)/256,256>>>(image.rgb.p,scratch,n);
+    check(cudaGetLastError());
+    check(cudaMemcpy(pixels.data(),scratch,pixels.size(),cudaMemcpyDeviceToHost));
+    return hashBytes(pixels.data(),pixels.size());
+}
+} // namespace
+
+std::string cudaEnvironment() {
+    check(cudaSetDevice(0));
+    cudaDeviceProp property{}; check(cudaGetDeviceProperties(&property,0));
+    int runtime = 0, driver = 0; check(cudaRuntimeGetVersion(&runtime)); check(cudaDriverGetVersion(&driver));
+    std::ostringstream out;
+    out << "{\"gpu\":\"" << property.name << "\",\"memory_bytes\":" << property.totalGlobalMem
+        << ",\"runtime\":" << runtime << ",\"driver\":" << driver << '}';
+    return out.str();
+}
+
+PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage& b, const PipelineConfig& config) {
+    const auto begin = std::chrono::steady_clock::now();
+    DeviceImage da(a.width,a.height), db(b.width,b.height);
+    const auto max_pixels = std::max(static_cast<std::size_t>(a.width)*a.height,static_cast<std::size_t>(b.width)*b.height);
+    Buffer<unsigned char> temporary(max_pixels), scores(max_pixels);
+    Buffer<float> response(max_pixels); Buffer<int> indices(max_pixels), pattern(1024), inliers(kFeatures), kept(1), reverse(kFeatures);
+    Buffer<Match> matches(kFeatures), compact(kFeatures);
+    Buffer<PointPair> points(kFeatures); Buffer<Model> models(kIterations); Buffer<Status> status(1);
+    Timer timer; PipelineResult out; Status host;
+    const auto coordinates = orb::patternCoordinates();
+    out.h2d_ms = timer.measure([&] {
+        check(cudaMemcpyAsync(da.rgb.p,a.pixels.data(),a.pixels.size(),cudaMemcpyHostToDevice));
+        check(cudaMemcpyAsync(db.rgb.p,b.pixels.data(),b.pixels.size(),cudaMemcpyHostToDevice));
+        check(cudaMemcpyAsync(pattern.p,coordinates.data(),coordinates.size()*sizeof(int),cudaMemcpyHostToDevice));
+    });
+    out.stage_ms[0] = timer.measure([&] {
+        for (auto* image : {&da,&db}) {
+            const int n = image->width*image->height;
+            grayscale<<<(n+255)/256,256>>>(image->rgb.p,temporary.p,n);
+            blur<<<(n+255)/256,256>>>(temporary.p,image->levels[0]->pixels.p,image->width,image->height);
+        }
+    });
+    double control_ms = 0;
+    out.stage_ms[1] = timer.measure([&] {
+        detection(da,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,control_ms);
+        detection(db,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,control_ms);
+        countFeatures<<<1,1>>>(da.features.p,db.features.p,status.p);
+    });
+    out.stage_ms[1] = std::max(0.0,out.stage_ms[1]-control_ms);
+    out.stage_ms[2] = timer.measure([&] { description(da,temporary.p,pattern.p); description(db,temporary.p,pattern.p); });
+    out.stage_ms[3] = timer.measure([&] {
+        matchBasic<<<(kFeatures+127)/128,128>>>(da.descriptors.p,db.descriptors.p,status.p,matches.p);
+        reverseNearest<<<(kFeatures+127)/128,128>>>(da.descriptors.p,db.descriptors.p,status.p,reverse.p);
+        gather<<<1,1>>>(matches.p,compact.p,points.p,da.features.p,db.features.p,reverse.p,status.p);
+    });
+    out.stage_ms[4] = timer.measure([&] {
+        hypotheses<<<(kIterations+31)/32,32>>>(points.p,status.p,models.p,config.threshold,config.version >= 3);
+        if (config.version >= 3) scoreWarps<<<(kIterations*32+127)/128,128>>>(points.p,status.p,models.p,config.threshold);
+        selectModel<<<1,1>>>(models.p,points.p,status.p,inliers.p,config.threshold,a.width,a.height,b.width,b.height);
+    });
+    out.d2h_ms = control_ms+timer.measure([&] { check(cudaMemcpyAsync(&host,status.p,sizeof(host),cudaMemcpyDeviceToHost)); });
+    if (!host.canvas.valid()) throw std::runtime_error("GPU: "+canvasError(host.canvas));
+    const int pixels = host.canvas.width*host.canvas.height;
+    const auto panorama_bytes = static_cast<std::size_t>(pixels)*3;
+    std::size_t free_bytes = 0, total_bytes = 0;
+    check(cudaMemGetInfo(&free_bytes,&total_bytes));
+    if (panorama_bytes > free_bytes)
+        throw std::runtime_error("GPU: canvas "+std::to_string(host.canvas.width)+"x"
+            +std::to_string(host.canvas.height)+" needs "+std::to_string(panorama_bytes)
+            +" device bytes; "+std::to_string(free_bytes)+" available");
+    Buffer<unsigned char> panorama(panorama_bytes);
+    out.stage_ms[5] = timer.measure([&] {
+        if (config.version >= 4) renderFp32<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama.p);
+        else render<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama.p);
+    });
+    out.panorama = {host.canvas.width,host.canvas.height,std::vector<std::uint8_t>(panorama_bytes)};
+    out.d2h_ms += timer.measure([&] { check(cudaMemcpyAsync(out.panorama.pixels.data(),panorama.p,out.panorama.pixels.size(),cudaMemcpyDeviceToHost)); });
+    out.e2e_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+    for (double time : out.stage_ms) out.kernel_ms += time;
+    std::copy(host.model.h.v,host.model.h.v+9,out.H.begin());
+    out.keypoints_a = host.na; out.keypoints_b = host.nb; out.matches = host.nm;
+    out.inliers = host.model.count; out.reprojection_px = host.model.error/host.model.count;
+    // Diagnostic copies are deliberately after the timed pipeline.
+    if (config.trace) {
+        out.grayscale_hash_a = readGrayscaleHash(da,temporary.p); out.grayscale_hash_b = readGrayscaleHash(db,temporary.p);
+        readPyramidHashes(da,out.pyramid_hashes_a); readPyramidHashes(db,out.pyramid_hashes_b);
+        readFeatures(da,host.na,out.features_a); readFeatures(db,host.nb,out.features_b);
+        std::vector<Match> list(host.nm);
+        check(cudaMemcpy(list.data(),compact.p,list.size()*sizeof(Match),cudaMemcpyDeviceToHost));
+        for (const auto& m : list) out.match_list.push_back({static_cast<std::size_t>(m.a),static_cast<std::size_t>(m.b),m.distance,m.second});
+    }
+    return out;
+}
+} // namespace stitching
