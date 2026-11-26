@@ -1,0 +1,68 @@
+\section{Kết quả}
+
+\begin{frame}{Thời gian E2E và speedup}
+  \centering
+  \small
+  \input{figures/speedup_table.tex}
+  \vspace{2mm}
+
+  {\footnotesize Trung bình 5 lượt (sau 1 warm-up) trên các cặp thành công ở mọi version; \GPU.\\
+  E2E gồm cấp phát, transfer, mọi kernel và output về host; không gồm đọc/ghi file.}
+\end{frame}
+
+\begin{frame}{Speedup theo version và độ phân giải}
+  \centering
+  \includegraphics[height=0.8\textheight]{speedup}
+\end{frame}
+
+\begin{frame}{Thời gian từng stage ở 4K}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \includegraphics[width=\linewidth]{stages_4k}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \small
+      \begin{itemize}
+        \item V4 xoá gần hết P6, V5 thu nhỏ P2.
+        \item Ở V5, kernel chỉ còn \alert{\KernelPctVfive\%} E2E.
+        \item Phần còn lại: \texttt{cudaMalloc}/\texttt{cudaFree}, bộ nhớ tạm của Thrust, transfer pageable.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Gallery -- bờ sông (1080p)}
+  \centering
+  \includegraphics[height=0.3\textheight]{input_river_a}\hspace{2mm}
+  \includegraphics[height=0.3\textheight]{input_river_b}\\[2mm]
+  \includegraphics[width=0.92\textwidth,height=0.36\textheight,keepaspectratio]{pano_river}\\
+  {\footnotesize Panorama V5, \RiverInliers\ inlier; trùng V0 (MAE $\le 1$)}
+\end{frame}
+
+\begin{frame}{Gallery -- toà nhà và CMU (1080p)}
+  \centering
+  \includegraphics[width=0.9\textwidth,height=0.34\textheight,keepaspectratio]{pano_building}\\
+  {\footnotesize \texttt{building\_standard}: \BuildingInliers\ inlier}\\[2mm]
+  \includegraphics[width=0.9\textwidth,height=0.3\textheight,keepaspectratio]{pano_cmu1}\\
+  {\footnotesize \texttt{cmu1\_standard}: \CmuInliers\ inlier}
+\end{frame}
+
+\begin{frame}{Failure case -- bầu trời ít texture}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{input_sky}\\[1pt]
+      {\scriptsize Ảnh A và B (overlap 35\%)}\\[3pt]
+      \IfFileExists{figures/pano_sky.jpg}{\includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{pano_sky}\\[1pt]
+      {\scriptsize 1080p: \SkyInliers\ inlier, viền ảnh B bị nghiêng}}{}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small
+      \begin{itemize}
+        \item Mây chuyển sắc mềm nên FAST (ngưỡng 20) tìm được rất ít góc.
+        \item \alert{\SkyFailRes}: không đủ 4 điểm khớp tin cậy, mọi version \alert{từ chối}, không tạo panorama.
+        \item Mức lớn hơn: inlier dồn ở cột tàu sát mép dưới, H \alert{méo} (shear/scale) dù đáp án đúng chỉ là tịnh tiến.
+        \item Khắc phục: yêu cầu inlier phân bố đều, ngưỡng FAST thích nghi, descriptor gradient, tăng overlap.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}

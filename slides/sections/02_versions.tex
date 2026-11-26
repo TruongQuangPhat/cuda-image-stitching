@@ -1,0 +1,153 @@
+\section{Các phiên bản}
+
+\begin{frame}{V0 -- Tuần tự (C++17, một luồng)}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}\small
+        \item Tham chiếu cho tính đúng và speedup.
+        \item Đo bằng \texttt{high\_resolution\_clock}, 1 warm-up + 5 lượt.
+        \item Ở 4K, V0 mất \alert{\VzeroFourK\,ms}.
+        \item P2 chiếm \alert{\VzeroPtwoPct\%}, P6 chiếm \alert{\VzeroPsixPct\%}: hai stage xử lý theo pixel nên song song hoá tốt.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \includegraphics[width=\linewidth]{v0_breakdown}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{V1 -- CUDA cơ bản: mọi stage chạy trên GPU}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lX@{}}
+    \toprule
+    Stage & Ánh xạ thread / block\\
+    \midrule
+    P1 & 1 thread/pixel (gray, blur), 256 thread/block\\
+    P2 & FAST, NMS, Harris theo pixel; sort trên device (Thrust); chọn quota trên GPU\\
+    P3 & 1 thread/keypoint mỗi octave, 128 thread/block\\
+    P4 & 1 thread/descriptor quét ảnh kia bằng \texttt{\_\_popc}; 1 thread gom khớp tương hỗ\\
+    P5 & 1 thread/hypothesis (DLT + đếm inlier); 1 thread chọn model và refine\\
+    P6 & 1 thread/pixel output: inverse warp + feather\\
+    \bottomrule
+  \end{tabularx}
+  \vspace{3mm}
+  \begin{center}
+    Chỉ dùng global memory. Speedup E2E so với V0 ở 4K: \alert{\VoneSpeedupFourK$\times$}
+  \end{center}
+\end{frame}
+
+\begin{frame}{Lộ trình tối ưu: mỗi bản một ý, dựa trên số đo}
+  \small
+  \begin{tabularx}{\textwidth}{@{}cX>{\raggedright\arraybackslash}p{5.2cm}l@{}}
+    \toprule
+    & Bottleneck đo được & Ý tưởng & Stage\\
+    \midrule
+    V2 & V1 sort \emph{mọi} pixel mỗi octave & Gom corner hợp lệ (atomic) rồi mới sort & P2\\
+    V3 & 1 thread chấm mọi match của 1 hypothesis & 1 \emph{warp}/hypothesis, \texttt{\_\_shfl\_down\_sync} & P5\\
+    V4 & Kernel \texttt{render} dùng FP64: \NsysRenderPct\% thời gian GPU (V3) & Render bằng FP32 & P6\\
+    V5 & \texttt{harrisNms} FP64 + phân kỳ warp: \NsysHarrisPct\% (V4) & Tổng Harris bằng \texttt{int32} chính xác & P2\\
+    \bottomrule
+  \end{tabularx}
+  \vspace{2mm}
+  \begin{itemize}\small
+    \item Bằng chứng: thời gian từng stage (CUDA events) + Nsight Systems (\texttt{cuda\_gpu\_kern\_sum}).
+    \item Mỗi bản giữ mọi tối ưu của bản trước.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{V2 -- Gom corner trước khi sort}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+\begin{Verbatim}[fontsize=\footnotesize]
+__global__ void compactCorners(
+    const float* response, int* idx,
+    int* count, int size) {
+  int i = blockIdx.x*blockDim.x
+        + threadIdx.x;
+  if (i < size && response[i] != -FLT_MAX)
+    idx[atomicAdd(count,1)] = i;
+}
+\end{Verbatim}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \small
+      \begin{itemize}
+        \item Chỉ sort các pixel còn sống sau FAST + NMS.
+        \item Thứ tự atomic không ảnh hưởng: comparator tie-break theo chỉ số pixel.
+        \item P2 (4K): \OptTwoBefore\,$\to$\,\good{\OptTwoAfter\,ms}
+        \item E2E so với V1: \good{\OptTwoPrev$\times$}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{V3 -- Một warp chấm inlier cho mỗi hypothesis}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+\begin{Verbatim}[fontsize=\footnotesize]
+for (j = lane; j < nm; j += 32)
+  if (isInlier(err(H, pts[j]), th))
+    { ++count; sum += e; }
+for (off = 16; off; off /= 2) {
+  count += __shfl_down_sync(~0u,
+                            count, off);
+  sum   += __shfl_down_sync(~0u,
+                            sum, off);
+}
+\end{Verbatim}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \small
+      \begin{itemize}
+        \item 32 lane chia nhau các match, rồi reduce bằng warp shuffle.
+        \item P5 (4K): \OptThreeBefore\,$\to$\,\OptThreeAfter\,ms
+        \item Nhưng P5 chỉ chiếm \alert{\OptThreeFrac\%} E2E của V2: E2E so với V2 \alert{\OptThreePrev$\times$}.
+        \item \textbf{Bài học:} tối ưu đúng kỹ thuật nhưng nhắm sai stage (định luật Amdahl).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{V4 -- Render bằng FP32}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \small
+      \begin{itemize}
+        \item GPU phổ thông chạy FP64 chậm hơn FP32 32--64 lần (T4: 1/32, RTX 30xx: 1/64).
+        \item \texttt{renderFp32}: cùng inverse warp, bilinear, feather; chỉ đổi kiểu số.
+        \item Sai số toạ độ $\approx10^{-3}$ px, chỉ vài pixel lệch $\pm1$ mức xám: MAE so với V0 $\le$ \MaxMaeVfour.
+        \item P6 (4K): \OptFourBefore\,$\to$\,\good{\OptFourAfter\,ms}; E2E so với V3: \good{\OptFourPrev$\times$}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \includegraphics[width=\linewidth]{nsys_v3_v4}\\
+      {\scriptsize Nsight Systems: tổng thời gian kernel, \NsysPair}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{V5 -- Harris bằng tổng số nguyên chính xác}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+\begin{Verbatim}[fontsize=\footnotesize]
+int sxx = 0, syy = 0, sxy = 0;   // exact
+for (dy, dx in 7x7) {
+  int w  = W[dx]*W[dy];          // <= 400
+  int gx = I[p+1] - I[p-1];      // |gx|<=255
+  int gy = I[p+W] - I[p-W];
+  sxx += w*gx*gx; ...            // < 2^31
+}
+double xx = sxx / (4096.0*510*510);
+\end{Verbatim}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \small
+      \begin{itemize}
+        \item Vòng 49 bước FP64 thay bằng \texttt{int32}; chỉ chia một lần.
+        \item Kết quả toán học chính xác, sau khi ép \texttt{float} \good{trùng V0}: keypoint, descriptor, matches giống hệt.
+        \item P2 (4K): \OptFiveBefore\,$\to$\,\good{\OptFiveAfter\,ms}
+        \item E2E so với V4: \good{\OptFivePrev$\times$}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}

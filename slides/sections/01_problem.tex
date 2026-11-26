@@ -1,0 +1,111 @@
+\section{Bài toán và dữ liệu}
+
+\begin{frame}{Bài toán}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Đầu vào: hai ảnh RGB chồng lấp 30--50\%, chụp khi \alert{đứng yên, xoay máy}.
+        \item Đầu ra: một panorama, ảnh B được biến đổi về hệ toạ độ ảnh A.
+        \item Mục tiêu: \alert{nhanh} (CUDA) nhưng \alert{đúng như bản tuần tự} V0.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \includegraphics[width=\linewidth]{pano_river}\\[2pt]
+      {\scriptsize Kết quả V5, cặp \texttt{river\_standard} (1080p)}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Pipeline 6 stage}
+  \centering
+  \begin{tikzpicture}[node distance=2.5mm, box/.style={draw=mDarkTeal, fill=mDarkTeal!8, rounded corners,
+      minimum width=19mm, minimum height=11mm, align=center, font=\footnotesize}, >={Stealth}]
+    \node[box] (p1) {P1\\Gray + blur};
+    \node[box, right=of p1] (p2) {P2\\FAST + Harris};
+    \node[box, right=of p2] (p3) {P3\\rBRIEF 256b};
+    \node[box, right=of p3, fill=accent!10, draw=accent] (p4) {P4\\Hamming 2-NN};
+    \node[box, right=of p4, fill=accent!10, draw=accent] (p5) {P5\\RANSAC + DLT};
+    \node[box, right=of p5, fill=accent!10, draw=accent] (p6) {P6\\Warp + feather};
+    \foreach \a/\b in {p1/p2,p2/p3,p3/p4,p4/p5,p5/p6} \draw[->] (\a) -- (\b);
+    \draw[decorate, decoration={brace, mirror, amplitude=4pt}] ([yshift=-2mm]p1.south west) -- ([yshift=-2mm]p3.south east)
+      node[midway, below=5pt, font=\small] {chạy riêng từng ảnh};
+    \draw[decorate, decoration={brace, mirror, amplitude=4pt}] ([yshift=-2mm]p4.south west) -- ([yshift=-2mm]p6.south east)
+      node[midway, below=5pt, font=\small] {cần dữ liệu cả hai ảnh};
+  \end{tikzpicture}
+
+  \vspace{6mm}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lX@{}}
+    \toprule
+    Tham số chung & Pyramid 8 octave (×1.2), tối đa 2000 keypoint/ảnh, FAST 20, Harris $k{=}0.04$\\
+    & Ratio test 0.8 + kiểm tra tương hỗ; RANSAC 2000 hypothesis, ngưỡng $3\,\text{px}\times W/800$\\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\begin{frame}{Vì sao chọn các phương pháp này?}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lXX@{}}
+    \toprule
+    Stage & Chất lượng & Hiệu quả song song\\
+    \midrule
+    P1 Binomial 5×5 & Giảm nhiễu trước FAST & Stencil, mỗi thread một pixel\\
+    P2 FAST + Harris & Góc ổn định, xếp hạng tốt & Tính theo pixel; chọn top-K bằng sort\\
+    P3 ORB (rBRIEF) & Bất biến xoay & 256 bit, rẻ khi tính và so sánh\\
+    P4 Hamming 2-NN & Ratio test loại khớp mơ hồ & \texttt{\_\_popc}, mỗi thread một descriptor\\
+    P5 RANSAC + DLT & Bền với khớp sai & Các hypothesis độc lập\\
+    P6 Inverse warp & Bilinear + feather, không lỗ & Gather, mỗi thread một pixel output\\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\begin{frame}{Dữ liệu: 3 site + 1 cặp khó}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \small
+      \begin{tabular}{@{}lll@{}}
+        \toprule
+        Cặp & Site & Loại\\
+        \midrule
+        \texttt{river} & Bờ sông (tự chụp) & Chuẩn\\
+        \texttt{building} & Toà nhà (tự chụp) & Chuẩn\\
+        \texttt{cmu1} & CMU / OpenPano & Chuẩn\\
+        \texttt{river\_sky} & Bờ sông (tự chụp) & \alert{Khó}\\
+        \bottomrule
+      \end{tabular}
+      \vspace{3mm}
+      \begin{itemize}\small
+        \item Cắt hai khung 16:9 từ panorama điện thoại, overlap 35--40\%.
+        \item Mỗi cặp có 3 mức: 720p, 1080p, 4K.
+        \item Ảnh gốc nhỏ hơn 4K nên mức lớn được \alert{phóng ảnh} (có ghi rõ).
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \includegraphics[width=\linewidth]{input_river}\\[3pt]
+      \includegraphics[width=\linewidth]{input_building}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Kiểm tra tính đúng: mọi version so với V0}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \small
+      \begin{itemize}
+        \item Hash ảnh xám và từng octave: \good{bằng nhau}
+        \item Toạ độ, octave keypoint, chỉ số match: \good{bằng nhau}
+        \item Response $\le 10^{-7}$, góc $\le 10^{-5}$ rad, bit descriptor khác $\le 0.1\%$
+        \item Chiếu H: lệch $\le 1$ px; canvas cùng kích thước
+        \item Panorama: MAE RGB $\le 1$ mức
+        \item Synthetic (tịnh tiến, xoay, scale, phối cảnh): sai số so với H chuẩn $< 6$ px
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{block}{Kết quả lần chạy}
+        \centering
+        \Large \good{\CorrectPass/\CorrectTotal} đối chiếu đạt\\[2pt]
+        \small (synthetic + ảnh thật, V1--V5)
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
