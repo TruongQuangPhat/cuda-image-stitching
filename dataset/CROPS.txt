@@ -1,0 +1,10 @@
+Crop boxes (pixels) from the original phone panoramas in raw/originals/:
+river/a.jpg = river_panorama.jpg crop (left=1797, top=0, width=2196, height=1235)
+river/b.jpg = river_panorama.jpg crop (left=3113, top=0, width=2196, height=1235)
+  overlap 40% of width
+building/a.jpg = building_panorama.jpg crop (left=0, top=30, width=1529, height=860)
+building/b.jpg = building_panorama.jpg crop (left=921, top=30, width=1529, height=860)
+  overlap 40% of width
+river_sky/a.jpg = river_panorama.jpg crop (left=2300, top=0, width=1138, height=640)
+river_sky/b.jpg = river_panorama.jpg crop (left=3040, top=0, width=1138, height=640)
+  overlap 35% of width
