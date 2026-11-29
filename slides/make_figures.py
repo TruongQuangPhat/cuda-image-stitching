@@ -18,7 +18,7 @@ FIG = Path(__file__).resolve().parent / "figures"
 FIG.mkdir(exist_ok=True)
 RES = {"small": "720p", "medium": "1080p", "large": "4K"}
 STAGES = [f"p{i}_ms" for i in range(1, 7)]
-NAMES = ["P1 gray+blur", "P2 detection", "P3 description", "P4 matching", "P5 RANSAC", "P6 warp+blend"]
+NAMES = ["1 Ảnh xám", "2 Tìm điểm góc", "3 Mô tả điểm", "4 Ghép cặp", "5 Tìm phép biến đổi", "6 Biến đổi + trộn"]
 COLORS = ["#8ecae6", "#219ebc", "#023047", "#ffb703", "#fb8500", "#e4572e", "#bbbbbb"]
 plt.rcParams.update({"font.size": 14, "axes.spines.top": False, "axes.spines.right": False})
 
@@ -61,7 +61,7 @@ for i, (r, name) in enumerate(RES.items()):
     bars = ax.bar([v + (i - 1) * width for v in versions[1:]], speed, width, label=name, color=COLORS[i * 2 + 1])
     ax.bar_label(bars, fmt="%.0f", fontsize=9, padding=2)
 ax.set_xticks(versions[1:], [f"V{v}" for v in versions[1:]])
-ax.set_ylabel("Speedup E2E so với V0 (×)")
+ax.set_ylabel("Nhanh hơn V0 (lần)")
 ax.legend(frameon=False, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
 fig.tight_layout(); fig.savefig(FIG / "speedup.pdf", bbox_inches="tight"); plt.close(fig)
 
@@ -70,7 +70,7 @@ v0 = stage_mean.loc[("large", 0), STAGES]
 fig, ax = plt.subplots(figsize=(7, 4.2))
 bars = ax.barh(NAMES[::-1], v0.values[::-1], color=COLORS[5::-1])
 ax.bar_label(bars, labels=[f"{t:,.0f} ms ({100 * t / v0.sum():.0f}%)" for t in v0.values[::-1]], padding=3, fontsize=10)
-ax.set_xlabel("ms (V0, 4K)"); ax.set_xlim(0, v0.max() * 1.45)
+ax.set_xlabel("ms (V0, ảnh 4K)"); ax.set_xlim(0, v0.max() * 1.45)
 fig.tight_layout(); fig.savefig(FIG / "v0_breakdown.pdf", bbox_inches="tight"); plt.close(fig)
 
 # ---- GPU stages at 4K, plus time outside kernels
@@ -80,10 +80,10 @@ left = pd.Series(0.0, index=gpu.index)
 for stage, name, color in zip(STAGES, NAMES, COLORS):
     ax.barh([f"V{v}" for v in gpu.index], gpu[stage], left=left, color=color, label=name); left += gpu[stage]
 outside = gpu.e2e_ms - left
-ax.barh([f"V{v}" for v in gpu.index], outside, left=left, color=COLORS[6], label="Ngoài kernel")
+ax.barh([f"V{v}" for v in gpu.index], outside, left=left, color=COLORS[6], label="Cấp phát, chép dữ liệu")
 for i, v in enumerate(gpu.index):
     ax.text(gpu.e2e_ms[v] + 3, i, f"{gpu.e2e_ms[v]:.0f} ms", va="center", fontsize=10)
-ax.invert_yaxis(); ax.set_xlabel("ms (4K, E2E)"); ax.set_xlim(0, gpu.e2e_ms.max() * 1.15)
+ax.invert_yaxis(); ax.set_xlabel("ms, ảnh 4K"); ax.set_xlim(0, gpu.e2e_ms.max() * 1.15)
 ax.legend(frameon=False, fontsize=11, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.16))
 fig.tight_layout(); fig.savefig(FIG / "stages_4k.pdf", bbox_inches="tight"); plt.close(fig)
 
@@ -108,12 +108,13 @@ runs = 6  # 1 warm-up + 5 timed runs per trace
 nsys = {v: kernels(v) for v in (3, 4, 5)}
 fig, ax = plt.subplots(figsize=(6, 4.4))
 keys, colors = ["render (P6)", "harrisNms (P2)", "kernel khác"], ["#e4572e", "#219ebc", "#bbbbbb"]
+SHOWN_KEY = {"render (P6)": "Biến đổi + trộn (bước 6)", "harrisNms (P2)": "Tìm điểm góc (bước 2)", "kernel khác": "Phần còn lại"}
 bottom = [0.0] * 3
 for key, color in zip(keys, colors):
     values = [nsys[v][0].get(key, 0) / runs for v in (3, 4, 5)]
-    ax.bar(["V3", "V4", "V5"], values, bottom=bottom, color=color, label=key)
+    ax.bar(["V3", "V4", "V5"], values, bottom=bottom, color=color, label=SHOWN_KEY[key])
     bottom = [b + x for b, x in zip(bottom, values)]
-ax.set_ylabel("ms kernel GPU / lượt"); ax.legend(frameon=False, fontsize=11, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
+ax.set_ylabel("ms tính toán GPU / lượt"); ax.legend(frameon=False, fontsize=11, ncol=1, loc="upper center", bbox_to_anchor=(0.5, -0.1))
 fig.tight_layout(); fig.savefig(FIG / "nsys_v3_v4.pdf", bbox_inches="tight"); plt.close(fig)
 macros["NsysRenderPct"] = f"{100 * nsys[3][0]['render (P6)'] / nsys[3][1]:.0f}"
 macros["NsysHarrisPct"] = f"{100 * nsys[4][0]['harrisNms (P2)'] / nsys[4][1]:.0f}"

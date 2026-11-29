@@ -1,68 +1,54 @@
 \section{Kết quả}
 
-\begin{frame}{Thời gian E2E và speedup}
+\begin{frame}{Tốc độ so với bản CPU}
   \centering
-  \small
-  \input{figures/speedup_table.tex}
-  \vspace{2mm}
-
-  {\footnotesize Trung bình 5 lượt (sau 1 warm-up) trên các cặp thành công ở mọi version; \GPU.\\
-  E2E gồm cấp phát, transfer, mọi kernel và output về host; không gồm đọc/ghi file.}
+  \includegraphics[height=0.72\textheight]{speedup}\\
+  {\small Ảnh 4K: V0 mất \VzeroFourK\,ms, V5 nhanh hơn \good{\BestSpeedupFourK~lần}. Đo trên \GPU, trung bình 5 lượt.}
 \end{frame}
 
-\begin{frame}{Speedup theo version và độ phân giải}
-  \centering
-  \includegraphics[height=0.8\textheight]{speedup}
-\end{frame}
-
-\begin{frame}{Thời gian từng stage ở 4K}
+\begin{frame}{Thời gian từng bước ở ảnh 4K}
   \begin{columns}[c]
     \begin{column}{0.62\textwidth}
       \includegraphics[width=\linewidth]{stages_4k}
     \end{column}
     \begin{column}{0.36\textwidth}
-      \small
-      \begin{itemize}
-        \item V4 xoá gần hết P6, V5 thu nhỏ P2.
-        \item Ở V5, kernel chỉ còn \alert{\KernelPctVfive\%} E2E.
-        \item Phần còn lại: \texttt{cudaMalloc}/\texttt{cudaFree}, bộ nhớ tạm của Thrust, transfer pageable.
+      \begin{itemize}\small
+        \item V4 gần như xoá bước 6, V5 thu nhỏ bước 2.
+        \item Ở V5, phần tính toán chỉ còn \alert{\KernelPctVfive\%}; còn lại là cấp phát bộ nhớ và chép dữ liệu.
       \end{itemize}
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{Gallery -- giảng đường (1080p)}
+\begin{frame}{Kết quả ghép: giảng đường}
   \centering
   \includegraphics[height=0.3\textheight]{input_school_a}\hspace{2mm}
   \includegraphics[height=0.3\textheight]{input_school_b}\\[2mm]
-  \includegraphics[width=0.92\textwidth,height=0.38\textheight,keepaspectratio]{pano_school}\\
-  {\footnotesize Hai ảnh chụp ở hai vị trí (B xa hơn): H có phối cảnh rõ. Panorama V5, \SchoolInliers\ inlier; trùng V0 (MAE $\le 1$)}
+  \includegraphics[width=0.92\textwidth,height=0.4\textheight,keepaspectratio]{pano_school}\\
+  {\footnotesize Hai ảnh chụp ở hai vị trí, ảnh B xa hơn: chương trình tự nắn phối cảnh.}
 \end{frame}
 
-\begin{frame}{Gallery -- toà nhà và bờ sông (1080p)}
+\begin{frame}{Kết quả ghép: toà nhà và bờ sông}
   \centering
-  \includegraphics[width=0.9\textwidth,height=0.33\textheight,keepaspectratio]{pano_building}\\
-  {\footnotesize \texttt{building\_standard}: \BuildingInliers\ inlier; người đi bộ tạo bóng mờ ở vùng trộn}\\[2mm]
-  \includegraphics[width=0.9\textwidth,height=0.33\textheight,keepaspectratio]{pano_river}\\
-  {\footnotesize \texttt{river\_standard}: \RiverInliers\ inlier; A, B từ hai lần quét panorama khác nhau}
+  \includegraphics[width=0.9\textwidth,height=0.35\textheight,keepaspectratio]{pano_building}\\[1mm]
+  \includegraphics[width=0.9\textwidth,height=0.35\textheight,keepaspectratio]{pano_river}\\
+  {\footnotesize Vết mờ ở toà nhà là người đi bộ, có mặt ở ảnh này nhưng không có ở ảnh kia.}
 \end{frame}
 
-\begin{frame}{Failure case -- mặt tiền lặp lại}
+\begin{frame}{Trường hợp thất bại: mặt tiền lặp lại}
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
       \includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{input_facade}\\[1pt]
-      {\scriptsize Ảnh A và B: đứng yên, xoay máy}\\[3pt]
+      {\scriptsize Hai ảnh: đứng yên, xoay máy}\\[3pt]
       \includegraphics[width=\linewidth,height=0.34\textheight,keepaspectratio]{pano_facade}\\[1pt]
-      {\scriptsize Panorama 1080p: cột và lan can bị \alert{bóng đôi}}
+      {\scriptsize Kết quả: cột và lan can bị \alert{chồng đôi}}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \small
-      \begin{itemize}
+      \begin{itemize}\small
         \item Các ô cột, ban công gần như giống hệt nhau.
-        \item Descriptor khớp cả ô bên cạnh: match \alert{trỏ sai ô}.
-        \item RANSAC chọn H theo match sai, ảnh B đặt lệch.\\{\footnotesize Inlier/match: \FacadeByRes}
-        \item Số liệu trông bình thường, phải nhìn ảnh.
-        \item Khắc phục: đặc trưng không lặp, kiểm tra NCC vùng chồng lấp.
+        \item Điểm ở ô này bị ghép nhầm sang ô bên cạnh.
+        \item Ảnh B bị đặt lệch, nhưng số liệu vẫn trông bình thường: \alert{phải nhìn ảnh}.
+        \item Khắc phục: ưu tiên chi tiết không lặp (cây, cột đèn), kiểm tra lại vùng chồng lấp.
       \end{itemize}
     \end{column}
   \end{columns}
