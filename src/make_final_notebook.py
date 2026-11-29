@@ -35,7 +35,7 @@ Nhóm xây dựng pipeline ghép hai ảnh có vùng chồng lấp bằng C++17/
 
 Đây là phân công đề xuất từ bản giữa kỳ; nhóm xác nhận đóng góp thực tế trước khi nộp. Mọi thành viên cần hiểu toàn pipeline, kể cả code ngoài phần mình phụ trách.
 
-Trên Colab, chọn **GPU**, upload `Group09_Final_Source.zip` và `Group09_Dataset.zip` vào **Files**, rồi **Runtime → Run all** (hoặc điền URL HTTPS + SHA-256 của source ZIP trong cell setup). Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
+Trên Colab, chọn **GPU** rồi **Runtime → Run all**; không cần upload file nào. Ô setup tự tải `Group09_Final_Source.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm tra SHA-256 đã ghim; ô dataset tự tải `Group09_Dataset.zip` cùng Release (muốn dùng dataset khác thì upload ZIP cùng tên vào **Files** trước khi chạy). Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
 
 **Video thuyết trình:** nhóm bổ sung link YouTube Unlisted 20–30 phút sau khi quay. Chưa có video tại thời điểm tạo notebook này.
 """)

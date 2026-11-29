@@ -6,9 +6,9 @@ Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V
 
 ## Cách chạy trên Colab
 
-1. Tải `Group09_Dataset.zip` ở [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final).
-2. Mở [Group09_Final.ipynb](Group09_Final.ipynb) trên Colab, chọn runtime GPU, upload `Group09_Dataset.zip` vào **Files**, rồi **Runtime → Run all**. Ô setup tự tải `Group09_Final_Source.zip` từ Release và kiểm tra SHA-256 đã ghim.
-3. Nếu thiếu `Group09_Dataset.zip`, notebook hỏi upload ZIP chứa `dataset/pairs.csv` và ảnh.
+1. Mở [Group09_Final.ipynb](https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/feature/final/Group09_Final.ipynb) trên Colab, chọn runtime GPU, rồi **Runtime → Run all**. Không cần upload file nào.
+2. Ô setup tự tải `Group09_Final_Source.zip` từ [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm tra SHA-256 đã ghim; ô dataset tự tải `Group09_Dataset.zip` cùng Release và kiểm tra SHA-256.
+3. Muốn dùng dataset khác, upload ZIP tên `Group09_Dataset.zip` vào **Files** trước khi chạy; ZIP upload được ưu tiên hơn bản trên Release.
 4. Ô cuối lưu notebook có outputs, PDF, HTML và ZIP kết quả.
 
 ## Dataset

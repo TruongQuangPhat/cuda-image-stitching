@@ -1,6 +1,6 @@
 """Build, dataset, experiments and report export for Group09_Final.ipynb.
 
-Numerical algorithms stay in C++/CUDA. CMU is explicitly temporary development data.
+Numerical algorithms stay in C++/CUDA. The team dataset is downloaded from the GitHub Release unless a ZIP is uploaded.
 """
 import csv
 import hashlib
@@ -33,8 +33,8 @@ GPU_VERSIONS = [v for v in VERSIONS if v]
 TARGET_STAGE = {2: "p2_ms", 3: "p5_ms", 4: "p6_ms", 5: "p2_ms"}
 STAGES = [f"p{i}_ms" for i in range(1, 7)]
 RUNS = 5
-DATASET_URL = "https://drive.usercontent.google.com/download?id=11Nbg77zkOizdNcY5vEmlybP60KTv5NUk&export=download&confirm=t"
-DATASET_HASH = "2097dc6eeb3d339731541f94df0d3f44694b447bd6f5b9c66699559ac7269827"
+DATASET_URL = "https://github.com/TruongQuangPhat/cuda-image-stitching/releases/download/final/Group09_Dataset.zip"
+DATASET_HASH = "c098b12606ea70d18e441d90cbf16046c16cbb61f9d5e53ad8defb207954fdb8"
 SESSION = str(uuid.uuid4())
 NSYS = os.environ.get("STITCH_NSYS", "nsys")
 SOURCE_PIN = None
@@ -216,7 +216,7 @@ def prepare_dataset():
     manifest = folder / "pairs.csv"
     team_archive = next((p for p in (ROOT / "Group09_Dataset.zip", ROOT.parent / "Group09_Dataset.zip") if p.is_file()), None)
     if team_archive is not None:
-        # An explicitly uploaded replacement must take precedence over cached CMU.
+        # An explicitly uploaded dataset ZIP takes precedence over the Release download.
         extract(team_archive, ROOT)
     if not manifest.exists() and not (folder / "metadata.csv").exists():
         candidates = [ROOT / "ImageStitching_Team_Dataset.zip", ROOT.parent / "ImageStitching_Team_Dataset.zip"]
@@ -228,10 +228,10 @@ def prepare_dataset():
                 with urllib.request.urlopen(DATASET_URL, timeout=60) as response, archive.open("wb") as out:
                     shutil.copyfileobj(response, out)
                 if digest(archive) != DATASET_HASH:
-                    raise ValueError("Dataset CMU tải về không đúng checksum")
+                    raise ValueError("Dataset tải về không đúng SHA-256")
             except Exception:
                 from google.colab import files
-                print("Chọn ZIP chứa dataset/pairs.csv và ảnh gốc, hoặc ZIP CMU tạm.")
+                print("Không tải được dataset từ Release; chọn ZIP chứa dataset/pairs.csv và ảnh.")
                 uploaded = files.upload()
                 if len(uploaded) != 1:
                     raise ValueError("Chọn đúng một ZIP dataset")
