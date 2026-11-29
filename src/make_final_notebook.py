@@ -58,6 +58,8 @@ if source_url:
     archive.write_bytes(data)
 source = archive if source_url or not (root / "src/final_setup.py").is_file() else root
 sys.path.insert(0, str(source / "src"))
+for name in ("final_setup", "final_support"):
+    sys.modules.pop(name, None)  # Run all on a reused runtime must load the code just downloaded
 from final_setup import start
 report = start(root, (source_url, source_sha256) if source_url else None)
 report.run("setup", report.setup)
