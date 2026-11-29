@@ -129,7 +129,9 @@ def save(src, name, width=1600):
 # Inputs come from dataset/ (same 16:9 fit as the notebook), so the Colab result ZIP is enough.
 dataset = OUT.parent.parent / "dataset"
 pairs = pd.read_csv(dataset / "pairs.csv").set_index("pair_id")
-for pair, short in (("river_standard", "river"), ("building_standard", "building"), ("river_sky_challenging", "sky")):
+SHOWN = (("school_standard", "school"), ("building_standard", "building"), ("river_standard", "river"),
+         ("facade_challenging", "facade"))
+for pair, short in SHOWN:
     for side in ("a", "b"):
         with Image.open(dataset / pairs.loc[pair, side]) as im:
             ImageOps.fit(im.convert("RGB"), (1920, 1080), method=Image.Resampling.LANCZOS).save(FIG / f"tmp_{side}.png")
@@ -137,10 +139,9 @@ for pair, short in (("river_standard", "river"), ("building_standard", "building
     a, b = Image.open(FIG / f"input_{short}_a.jpg"), Image.open(FIG / f"input_{short}_b.jpg")
     both = Image.new("RGB", (a.width * 2 + 20, a.height), "white"); both.paste(a, (0, 0)); both.paste(b, (a.width + 20, 0))
     both.save(FIG / f"input_{short}.jpg", quality=88)
-for pair, short in (("river_standard", "river"), ("building_standard", "building"), ("cmu1_standard", "cmu1"),
-                    ("river_sky_challenging", "sky")):
+for pair, short in SHOWN:
     folder = OUT / pair / "medium" / f"v{last}"
-    name = {"river": "RiverInliers", "building": "BuildingInliers", "cmu1": "CmuInliers", "sky": "SkyInliers"}[short]
+    name = short.capitalize() + "Inliers"
     if not (folder / "metrics.json").is_file():
         macros[name] = "--"; continue
     save(folder / "panorama.png", f"pano_{short}")
@@ -170,8 +171,8 @@ for v, word in ((2, "Two"), (3, "Three"), (4, "Four"), (5, "Five")):
     macros[f"Opt{word}After"] = fmt(after[target[v]])
     macros[f"Opt{word}Prev"] = f"{agg.loc['large', v - 1] / agg.loc['large', v]:.2f}"
     macros[f"Opt{word}Frac"] = f"{100 * before[target[v]] / before.e2e_ms:.1f}"
-failures = [f for v in versions for f in json.loads((OUT / f"failures_v{v}.json").read_text())]
-sky = {f["resolution"] for f in failures if f["pair_id"] == "river_sky_challenging"}
-macros["SkyFailRes"] = ", ".join(RES[r] for r in RES if r in sky) or "không mức nào"
+facade = {r: json.loads((OUT / "facade_challenging" / r / f"v{last}" / "metrics.json").read_text(encoding="utf-8"))
+          for r in RES if (OUT / "facade_challenging" / r / f"v{last}" / "metrics.json").is_file()}
+macros["FacadeByRes"] = ", ".join(f"{RES[r]}: {m['inliers']}/{m['matches']}" for r, m in facade.items()) or "--"
 (FIG / "numbers.tex").write_text("".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items()), encoding="utf-8")
 print("\n".join(f"{k} = {v}" for k, v in macros.items()))
