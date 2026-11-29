@@ -1,5 +1,0 @@
-pair_id,site,pair_type,a,b,temporary,source
-river_standard,River,standard,raw/river/a.jpg,raw/river/b.jpg,false,"Team09 self-captured (phone panorama, Saigon river bank), cropped to 16:9"
-building_standard,Building,standard,raw/building/a.jpg,raw/building/b.jpg,false,"Team09 self-captured (phone panorama, building forecourt), cropped to 16:9"
-cmu1_standard,CMU1,standard,raw/CMU1/medium09.jpg,raw/CMU1/medium10.jpg,true,https://github.com/ppwwyyxx/OpenPano/releases/tag/0.1
-river_sky_challenging,River,challenging,raw/river_sky/a.jpg,raw/river_sky/b.jpg,false,"Team09 self-captured (phone panorama, Saigon river bank), cropped to 16:9; low-texture sky, 35% overlap"

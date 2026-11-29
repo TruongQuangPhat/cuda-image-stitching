@@ -4,16 +4,35 @@
 
 Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V0–V5; notebook giữ cách trình bày tiếng Việt, bảng tham số và gallery như báo cáo Midterm.
 
-> **Dataset:** `Group09_Dataset.zip` gồm hai cảnh tự chụp (bờ sông, sân trước toà nhà — panorama điện thoại được cắt thành cặp 16:9, toạ độ cắt trong `dataset/CROPS.txt`), cặp khó vùng trời ít texture, và một cặp CMU/OpenPano làm site 3. Ảnh gốc nhỏ hơn 4K nên các mức lớn được phóng (cột `upscaled`).
-
 ## Cách chạy trên Colab
 
-1. Mở [Group09_Final.ipynb](Group09_Final.ipynb) (bản nộp đã có outputs của lần chạy cuối, xem `Group09_Final.pdf`).
-2. Chọn runtime GPU, upload `Group09_Final_Source.zip` và `Group09_Dataset.zip` vào **Files** (hoặc điền URL HTTPS + SHA-256 của source ZIP vào cell setup), rồi **Run all**.
+1. Tạo gói source: `python src/make_final_notebook.py --archive-only` (sinh `Group09_Final_Source.zip`, không track trong Git).
+2. Mở [Group09_Final.ipynb](Group09_Final.ipynb), chọn runtime GPU, upload `Group09_Final_Source.zip` và ZIP dataset `Group09_Dataset.zip` (xem mục Dataset) vào **Files** (hoặc điền URL HTTPS + SHA-256 của source ZIP vào cell setup), rồi **Run all**.
 3. Nếu thiếu `Group09_Dataset.zip`, notebook hỏi upload ZIP chứa `dataset/pairs.csv` và ảnh.
-4. Ô cuối lưu notebook có outputs, PDF và HTML. Phiên chưa đủ điều kiện tự động xuất `Group09_Final_Development.zip` cùng danh sách điều kiện còn thiếu.
+4. Ô cuối lưu notebook có outputs, PDF, HTML và ZIP kết quả.
 
-Các outputs Tesla T4 thuộc source tại thời điểm chạy. Kết quả kiểm tra source mới được lưu riêng theo [Validation](VALIDATION.md). Xem [trạng thái](FINAL_STATUS.md) để chuẩn bị bản nộp.
+## Dataset
+
+Dataset không track trong Git. Code đọc `dataset/pairs.csv` (từ thư mục `dataset/` có sẵn, hoặc giải nén `Group09_Dataset.zip` ở thư mục gốc repo/thư mục cha; ZIP chỉ được chứa `dataset/`, `README.txt` và `DATASET_SHA256.json`).
+
+```text
+dataset/
+├── pairs.csv
+└── <ảnh>          # JPEG/PNG; đường dẫn trong pairs.csv tính từ dataset/, phải nằm trong dataset/
+```
+
+Cột bắt buộc của `pairs.csv`:
+
+| Cột | Ý nghĩa |
+|---|---|
+| `pair_id` | Duy nhất, chỉ chữ, số, `_`, `-` |
+| `site` | Địa điểm chụp |
+| `pair_type` | `standard` hoặc `challenging` |
+| `a`, `b` | Đường dẫn ảnh trái/phải trong `dataset/` |
+| `temporary` | `true`/`false` (cũng nhận `1/0`, `yes/no`): cặp dữ liệu tạm/công khai |
+| `source` | Nguồn ảnh |
+
+Ràng buộc: ít nhất 4 cặp, cặp `standard` thuộc ít nhất 3 `site` khác nhau, có ít nhất một cặp `challenging`. Helper cắt giữa (center crop) và resize mỗi cặp thành 1280×720, 1920×1080 và 3840×2160 vào `dataset/final/<pair_id>/<mức>/{a,b}.ppm`; ảnh gốc nhỏ hơn mức đích được phóng (cột `upscaled` trong `output/final/inputs.csv`).
 
 ## Phiên bản và phương pháp
 
@@ -36,8 +55,8 @@ V0 Final có blur preprocessing, sampling xorshift theo hypothesis và feather g
 Group09_Final.ipynb
 Group09_Midterm.ipynb
 README.md
-DATASET_REPLACEMENT.md
-FINAL_STATUS.md
+examples/campus.png                 # Ảnh thử Midterm
+slides/                             # Nguồn slide Beamer
 src/
 ├── orb.cpp / orb.h                 # FAST, Harris, rBRIEF và baseline Midterm
 ├── matching.cpp / matching.h       # Hamming, ratio test
@@ -63,7 +82,7 @@ src/
 
 ## Build trên Linux/WSL
 
-Yêu cầu Python 3.10+, g++ C++17, NVIDIA GPU và CUDA Toolkit có nvcc/Thrust. Môi trường kiểm tra dùng CUDA Toolkit 12.6, g++ 13.3 và RTX 3060 Laptop 6 GB qua WSL. Colab cần runtime GPU. Tên GPU và bộ nhớ được lưu cùng kết quả. Canvas tối đa là mức nhỏ hơn giữa 64 Mi pixel và 8 lần diện tích ảnh đầu vào lớn hơn. GPU cấp phát theo canvas thực tế sau khi kiểm tra bộ nhớ khả dụng.
+Yêu cầu Python 3.10+, g++ C++17, NVIDIA GPU và CUDA Toolkit có nvcc/Thrust. Colab cần runtime GPU. Tên GPU và bộ nhớ được lưu cùng kết quả. Canvas tối đa là mức nhỏ hơn giữa 64 Mi pixel và 8 lần diện tích ảnh đầu vào lớn hơn. GPU cấp phát theo canvas thực tế sau khi kiểm tra bộ nhớ khả dụng.
 
 ```bash
 python -m pip install numpy pandas pillow matplotlib ipython nbconvert weasyprint
@@ -119,13 +138,13 @@ Khi sửa source trước benchmark, cập nhật gói ZIP đi kèm notebook:
 python src/make_final_notebook.py --archive-only
 ```
 
-Lệnh này cập nhật ZIP source và khung notebook trong ZIP, giữ lượt chạy Colab đã lưu. Ghim SHA-256 của đúng ZIP đã phát hành vào cell setup của notebook nộp rồi đo lại từ đầu.
+Lệnh này cập nhật ZIP source và khung notebook trong ZIP, giữ lượt chạy đã lưu trong notebook. Ghim SHA-256 của đúng ZIP đã phát hành vào cell setup của notebook rồi đo lại từ đầu.
 
-PDF được xuất từ notebook có outputs bằng nbconvert/WeasyPrint. Trên Linux cần Pango; Colab setup tự cài nếu thiếu. Sau Run all, nhóm vẫn phải mở PDF kiểm tra bố cục/bảng/ảnh. Gói kết quả chứa cả `Group09_Final_Source.zip`, source, README, hướng dẫn thay dataset, notebook/PDF, CSV/JSON/log và charts. HTML và ảnh panorama đầy đủ vẫn được giữ cạnh báo cáo/trong output/final/; không đóng lặp toàn bộ PNG/PPM vào ZIP. Gallery đã nằm trong notebook và PDF.
+PDF được xuất từ notebook có outputs bằng nbconvert/WeasyPrint. Trên Linux cần Pango; Colab setup tự cài nếu thiếu. Sau Run all, nhóm vẫn phải mở PDF kiểm tra bố cục/bảng/ảnh. ZIP kết quả gồm source ZIP, source, README, notebook/PDF, CSV/JSON/log và charts; không đóng lặp toàn bộ PNG/PPM. PDF, HTML và ZIP không track trong Git.
 
 ## Slide
 
-`slides/` chứa slide Beamer: `python slides/make_figures.py` sinh hình/bảng/số liệu từ `output/final/`, rồi `cd slides && latexmk -xelatex main.tex` (không có Perl thì chạy `xelatex main.tex` hai lần).
+`slides/` chứa nguồn slide Beamer: `python slides/make_figures.py` sinh `slides/figures/` (hình/bảng/số liệu) từ `output/final/` của lần chạy mới, rồi `cd slides && latexmk -xelatex main.tex` (không có Perl thì chạy `xelatex main.tex` hai lần).
 
 ## Nhóm, video và integrity
 
@@ -141,4 +160,4 @@ Phần triển khai/tài liệu Final có hỗ trợ OpenAI Codex và Anthropic 
 
 Nguồn phương pháp: Rublee et al. (ORB, 2011), Rosten & Drummond (FAST, 2006), Lowe (ratio test, 2004), Hartley & Zisserman (normalized DLT, 2004), Fischler & Bolles (RANSAC, 1981), Golub & Van Loan (Jacobi, 2013), Szeliski (warping/blending, 2022). Xem khai báo tại module và References trong notebook.
 
-Nguồn cặp site 3: [OpenPano CMU release 0.1](https://github.com/ppwwyyxx/OpenPano/releases/tag/0.1). Thư viện GPU: [NVIDIA CCCL/Thrust](https://nvidia.github.io/cccl/); timing theo [CUDA asynchronous execution/events](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html).
+Thư viện GPU: [NVIDIA CCCL/Thrust](https://nvidia.github.io/cccl/); timing theo [CUDA asynchronous execution/events](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html).

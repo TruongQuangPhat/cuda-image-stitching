@@ -5,3 +5,30 @@ output/check_dataset/
 # Cache Python
 __pycache__/
 *.pyc
+
+# Kết quả chạy, build và dataset: sinh lại khi chạy notebook/helper
+build/
+output/
+dataset/
+*.zip
+*.ppm
+*.nsys-rep
+*.sqlite
+
+# File xuất bản báo cáo và slide
+Group09_Final.pdf
+Group09_Final.html
+Group09_Slides.pdf
+slides/main.pdf
+slides/figures/
+
+# File tạm LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.nav
+*.snm
+*.fdb_latexmk
+*.fls
+*.xdv

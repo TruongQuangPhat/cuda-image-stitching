@@ -1,7 +1,0 @@
-{
-  "session": "39748230-0af2-42a6-b831-c3ad8bf96aaf",
-  "automatic_checks_passed": false,
-  "blockers": [
-    "Cấu hình URL phát hành source ZIP kèm SHA-256 để Colab tự tải"
-  ]
-}
