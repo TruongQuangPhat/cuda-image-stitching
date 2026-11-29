@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -587,19 +588,36 @@ def gallery():
     print("Hai ảnh một màu không chứa góc FAST. Các bản đều dừng trước warping vì không đủ correspondences để ước lượng H.")
 
 
-def short_stats(text, rows=8, width=150):
-    """Keep each Nsight table's header and top rows; full text stays in profiling/v*_stats.txt."""
-    kept, body = [], None
+def nsys_tables(text):
+    """Parse `nsys stats` text into {report: [(pct, total_ns, count, name)]}."""
+    tables, current = {}, None
     for line in text.splitlines():
-        if line.strip().startswith("** "):
-            kept.append(line.strip()); body = None
-        elif line.strip().startswith("Time (%)"):
-            kept.append(line[:width]); body = 0
-        elif body is not None and line.strip() and not line.strip().startswith("--"):
-            if body < rows:
-                kept.append(line[:width])
-            body += 1
-    return "\n".join(kept)
+        found = re.search(r"\((cuda_\w+)\):", line)
+        if line.strip().startswith("** ") and found:
+            current = tables.setdefault(found.group(1), [])
+            continue
+        parts = line.split(None, 8)
+        if current is not None and len(parts) == 9 and re.fullmatch(r"[\d.]+", parts[0]):
+            current.append((float(parts[0]), int(parts[1].replace(",", "")), int(parts[2].replace(",", "")), parts[8].strip()))
+    return tables
+
+
+def kernel_name(name):
+    """`stitching::<unnamed>::harrisNms(const unsigned…` -> `harrisNms`."""
+    name = name.removeprefix("void ").replace("<unnamed>::", "")
+    return re.split(r"[<(]", name, maxsplit=1)[0].split("::")[-1]
+
+
+def short_stats(text, rows=5, api=False):
+    """Compact Nsight summary; the full tables stay in profiling/v*_stats.txt."""
+    tables = nsys_tables(text)
+    lines = [f"  {kernel_name(n):34s}{p:5.1f}%  {t / 1e6:8.1f} ms  ×{c}" for p, t, c, n in tables.get("cuda_gpu_kern_sum", [])[:rows]]
+    memops = tables.get("cuda_gpu_mem_time_sum", [])
+    if memops:
+        lines.append("  memcpy: " + ", ".join(f"{n.strip('[]').replace('CUDA memcpy ', '')} {t / 1e6:.1f} ms" for p, t, c, n in memops if t >= 1e5))
+    if api:
+        lines.append("  CUDA API (top): " + ", ".join(f"{n} {p:.0f}%" for p, t, c, n in tables.get("cuda_api_sum", [])[:rows]))
+    return "\n".join(lines)
 
 
 def profiler():
@@ -645,7 +663,8 @@ def profiler():
                 if any(kernel not in output for kernel in expected) or "Total Time (ns)" not in output:
                     raise RuntimeError("Nsight chưa thu đủ kernel events")
                 run.update(success=True, stats_sha256=digest(stats))
-                print(f"V{version} — tổng duration CUDA và transfers từ Nsight (top kernel)\n{short_stats(output)}")
+                print(f"V{version} — top kernel theo tổng thời gian GPU (warm-up + {RUNS} lượt):\n"
+                      f"{short_stats(output, api=version == max(GPU_VERSIONS))}")
             except RuntimeError as error:
                 run["reason"] = str(error)
                 print("Profiler không chạy được; giữ log và timing evidence:", error)
@@ -672,7 +691,7 @@ def finish():
             assert len(checks) == len(timings) // RUNS and all(c["pass"] for c in checks)
     blockers = []
     if environment["dataset_temporary"] is not False:
-        print("Lưu ý: site 3 dùng cặp CMU/OpenPano công khai theo quyết định của nhóm; hai site còn lại và cặp khó là ảnh tự chụp.")
+        print("Lưu ý: dataset có cặp công khai (temporary=True), không phải ảnh nhóm tự chụp.")
     if not environment["source_pin"]:
         blockers.append("Cấu hình URL phát hành source ZIP kèm SHA-256 để Colab tự tải")
     profile_manifest = OUT / "profiling/commands.json"
@@ -704,7 +723,7 @@ def export():
     source_archive = package_sources(notebook)
     readiness = json.loads((OUT / "readiness.json").read_text(encoding="utf-8"))
     archive = ROOT / ("Group09_Final.zip" if readiness["automatic_checks_passed"] else "Group09_Final_Development.zip")
-    paths = [notebook, source_archive, notebook.with_suffix(".pdf"), ROOT / "README.md", ROOT / "FINAL_STATUS.md", ROOT / "DATASET_REPLACEMENT.md", ROOT / "VALIDATION.md",
+    paths = [notebook, source_archive, notebook.with_suffix(".pdf"), ROOT / "README.md",
              *sorted((ROOT / "src").glob("*.*")), *sorted(OUT.rglob("*"))]
     paths += [ROOT / "examples/campus.png"]
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
@@ -732,9 +751,12 @@ def include_in_bundle(path):
 
 
 def export_pdf(notebook):
+    import logging
     import nbformat
     from nbconvert import HTMLExporter
     from weasyprint import HTML
+    logging.getLogger("weasyprint").setLevel(logging.ERROR)  # font-subsetting notices are not report content
+    logging.getLogger("fontTools").setLevel(logging.ERROR)
     from bs4 import BeautifulSoup
     exporter = HTMLExporter(template_name="classic", exclude_input=True)
     html, _ = exporter.from_notebook_node(nbformat.read(notebook, as_version=4))
@@ -762,13 +784,16 @@ def package_sources(notebook, template=None):
     for cell in data["cells"]:
         if cell["cell_type"] == "code":
             cell.update(outputs=[], execution_count=None)
+            # The pinned SHA-256 describes this archive, so the copy inside it must stay unpinned.
+            source = "".join(cell["source"]) if isinstance(cell["source"], list) else cell["source"]
+            cell["source"] = re.sub(r"^source_url, source_sha256 = .*$", 'source_url, source_sha256 = "", ""', source, flags=re.M)
     data["metadata"].pop("lan_chay_final", None)
     archive = notebook.parent / "Group09_Final_Source.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for path in sorted((notebook.parent / "src").glob("*.*")):
             if path.is_file():
                 bundle.write(path, path.relative_to(notebook.parent).as_posix())
-        for name in ("README.md", "FINAL_STATUS.md", "DATASET_REPLACEMENT.md", "VALIDATION.md", ".gitignore"):
+        for name in ("README.md", ".gitignore"):
             path = notebook.parent / name
             if path.is_file():
                 bundle.write(path, name)

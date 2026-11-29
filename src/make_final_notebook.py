@@ -25,8 +25,6 @@ md("""
 
 Nhóm xây dựng pipeline ghép hai ảnh có vùng chồng lấp bằng C++17/CUDA. V0 chạy một luồng CPU; V1 đưa mọi stage lên GPU; V2–V5 là bốn bản tối ưu, mỗi bản một ý chính và kế thừa bản trước: gom corner trước sort (V2), warp chấm inlier RANSAC (V3), render FP32 (V4) và Harris bằng tổng số nguyên chính xác (V5). Các phiên bản dùng cùng phương pháp, tham số và ảnh đầu vào.
 
-> **Dữ liệu:** hai cảnh tự chụp (bờ sông và sân trước toà nhà, chụp panorama bằng điện thoại rồi cắt thành cặp 16:9) cùng một cặp CMU/OpenPano công khai làm site 3 theo quyết định của nhóm. Cặp khó là vùng trời ít texture. Ảnh gốc nhỏ hơn 4K nên các mức lớn được phóng LANCZOS; bảng dữ liệu ghi rõ cột `upscaled`.
-
 ## 1. Thành viên và cách chạy
 
 | Thành viên | Phụ trách dự kiến theo stage | Phần theo version cần xác nhận |
@@ -81,12 +79,12 @@ Hai ảnh RGB A và B chụp cùng cảnh có vùng chung. Pipeline tìm điểm
 
 | Cặp | Site | Loại | Nội dung |
 |---|---|---|---|
-| `river_standard` | Bờ sông | Chuẩn | Tàu, cầu dây văng, cây; overlap 40% |
-| `building_standard` | Toà nhà | Chuẩn | Mặt tiền phủ cây, đài phun, sân đá; overlap 40% |
-| `cmu1_standard` | CMU1 | Chuẩn | Cặp công khai [OpenPano 0.1](https://github.com/ppwwyyxx/OpenPano/releases/tag/0.1), `temporary=True` |
-| `river_sky_challenging` | Bờ sông | Khó | Gần như chỉ có trời/mây, overlap 35% — ít texture |
+| `school_standard` | Giảng đường | Chuẩn | Hai ảnh chụp thường từ hai vị trí gần nhau; B chụp xa hơn nên H có phối cảnh rõ; overlap khoảng 40–50% |
+| `building_standard` | Toà nhà | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau; mặt tiền phủ cây, đài phun, người đi lại; overlap 40% |
+| `river_standard` | Bờ sông | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau; tàu, cầu dây văng, cây; overlap 40% |
+| `facade_challenging` | Giảng đường | Khó | Đứng yên, xoay máy; mặt tiền gồm các ô cột/ban công gần như giống hệt nhau |
 
-Hai ảnh gốc là panorama chụp bằng điện thoại khi **đứng yên và xoay máy**; nhóm cắt hai khung 16:9 chồng lấp 35–40% (`dataset/CROPS.txt` ghi toạ độ). Vì cùng một ảnh panorama, quan hệ giữa hai khung gần như tịnh tiến và không có lệch phơi sáng, nên các cặp chuẩn dễ hơn hai lần chụp riêng — đây là giới hạn của dữ liệu. Mỗi cặp được tạo ở 1280×720, 1920×1080 và 3840×2160 từ cùng khung; cột `upscaled` cho biết mức nào được phóng.
+`src/make_crops.py` cắt các cặp 16:9 từ ảnh gốc (`dataset/raw/originals/`) và ghi toạ độ vào `dataset/CROPS.txt`; với hai site panorama, khung B được đặt bằng homography giữa hai lần quét để overlap khoảng 40%. Ảnh panorama điện thoại đã được chiếu trụ nên quan hệ A–B ở hai site này gần tịnh tiến; cặp giảng đường có phối cảnh và parallax thật. Mỗi cặp được tạo ở 720p, 1080p và 4K từ cùng khung; ảnh gốc nhỏ hơn 4K nên mức lớn được phóng LANCZOS (cột `upscaled`).
 """)
 code("dataset", '# @title Chuẩn bị dữ liệu\nreport.run("dataset", report.prepare_dataset)')
 md("""
@@ -103,13 +101,13 @@ md("""
 | Inlier/refinement | Sai số chiếu B→A; fit lại inliers | Ngưỡng 3 px × input_width/800; refinement phải đạt tiêu chí inliers/sai số và canvas hợp lệ |
 | Warping/blending | Inverse mapping, bilinear, feather giải tích | Weight theo khoảng cách nhỏ nhất tới bốn biên ảnh nguồn; canvas tối đa min(64 Mi pixel, 8 × diện tích ảnh đầu vào lớn hơn) |
 
-ORB-style với descriptor nhị phân giảm chi phí matching và phù hợp `__popc`. DLT chuẩn hóa giảm vấn đề tỷ lệ tọa độ; Jacobi vẫn dùng FP64 và có thể là bottleneck trên GPU phổ thông. Sampling RANSAC dùng cùng công thức ở CPU/GPU để so các phiên bản mà không phụ thuộc lịch chạy thread.
+Descriptor nhị phân giúp matching rẻ và hợp với `__popc`. DLT chuẩn hoá giảm vấn đề tỷ lệ toạ độ. RANSAC dùng cùng công thức sampling ở CPU và GPU nên so được các phiên bản mà không phụ thuộc lịch chạy thread.
 
-So với Midterm, V0 Final thêm blur preprocessing, dùng sampling theo hypothesis và feather giải tích thay cho distance-map chamfer. Các thay đổi này áp dụng cho **mọi** phiên bản Final; số đo V0 Midterm không dùng làm mẫu số speedup. Feather giải tích tránh phụ thuộc giữa các pixel của hai lượt quét chamfer, nhưng không sửa được ghosting do parallax hay lệch phơi sáng. Pattern BRIEF không tương thích từng bit với OpenCV ORB.
+So với Midterm, V0 Final thêm blur, sampling RANSAC theo hypothesis và feather giải tích (thay distance-map chamfer). Các thay đổi áp dụng cho mọi phiên bản Final, nên V0 được đo lại làm mẫu số speedup. Pattern BRIEF không tương thích từng bit với OpenCV ORB.
 
 ### Kiểm tra tính đúng
 
-Hash grayscale và từng octave, tọa độ/octave keypoint, chỉ số cặp khớp và các count phải bằng nhau. Ngưỡng chênh response là 10⁻⁷ và góc là 10⁻⁵ rad. Descriptor bit khác ≤0,1%, projection CPU–GPU ≤1 px, kích thước canvas bằng nhau và MAE RGB ≤1 mức trong [0,255]. Với synthetic, cả CPU và GPU phải đạt sai số holdout <6 px so H chuẩn. Mỗi lượt ghi phiên đo, source, binary, input và hash đầu ra để khóa các cặp đối chiếu.
+Hash grayscale và từng octave, tọa độ/octave keypoint, chỉ số cặp khớp và các count phải bằng nhau. Ngưỡng chênh response là 10<sup>-7</sup> và góc là 10<sup>-5</sup> rad. Descriptor bit khác ≤0,1%, projection CPU–GPU ≤1 px, kích thước canvas bằng nhau và MAE RGB ≤1 mức trong [0,255]. Với synthetic, cả CPU và GPU phải đạt sai số holdout <6 px so H chuẩn. Mỗi lượt ghi phiên đo, source, binary, input và hash đầu ra để khóa các cặp đối chiếu.
 """)
 code("correctness", '# @title Kiểm tra hình học và CPU–GPU\nreport.run("correctness", report.correctness)')
 md("""
@@ -117,9 +115,7 @@ md("""
 
 `src/pipeline.cpp::sequential()` gọi các module C++ của nhóm và các primitive trong `geometry.h`. Hai ảnh được xử lý lần lượt trên một luồng CPU. P2 bao gồm xây pyramid; P3 bao gồm blur cho descriptor; P5 kiểm tra canvas khi chọn refinement; P6 thực hiện warping và blending.
 
-Mỗi cấu hình có một warm-up và ít nhất năm lượt đo trong cùng tiến trình. CPU dùng `std::chrono::high_resolution_clock`; GPU dùng CUDA events cho từng stage và transfer. E2E bắt đầu với RGB đã decode sẵn, gồm allocation workspace và output về host, loại disk load/save và diagnostic trace. Workspace teardown sau khi output đã sẵn sàng không tính vào E2E. `kernel_ms` là tổng khoảng device events của các stage, còn có dispatch/Thrust gaps; trace Nsight mới cho duration từng kernel thuần túy.
-
-Mỗi dòng kết quả ghi tên GPU; V0 cũng được chạy trên cùng host/session với các bản GPU. Notebook giữ raw từng lượt, mean, minimum và standard deviation. Không dùng kết quả ở GPU/session khác trong cùng bảng.
+Mỗi cấu hình gồm một warm-up và năm lượt đo trong cùng tiến trình. CPU đo bằng `std::chrono::high_resolution_clock`, GPU bằng CUDA events cho từng stage và transfer. E2E tính từ RGB đã decode đến khi output về host (gồm cấp phát workspace), không gồm đọc/ghi file. `kernel_ms` là tổng thời gian các stage theo CUDA events, còn gồm khoảng trống dispatch/Thrust; Nsight cho thời gian thuần của từng kernel. V0 và các bản GPU chạy trên cùng máy, cùng phiên.
 """)
 code("v0", '# @title Mã chính và đo V0\nreport.run("v0", lambda: report.version(0))')
 md("""
@@ -136,7 +132,7 @@ Tất cả stage thuật toán chạy GPU. CPU điều phối allocation/launch 
 | P5 | Một thread/hypothesis tính DLT và duyệt inliers, 32 threads/block; một thread chọn/refine best model trên GPU |
 | P6 | Một thread/output pixel, inverse warp và feather, 256 threads/block |
 
-V1 dùng global memory và các kernel rõ ràng để làm mốc GPU. Quota là tham số cấu hình, tính trên host; lọc/ranking các keypoint theo dữ liệu thực hiện trên GPU. Phần sort dùng Thrust của CUDA Toolkit và được ghi nguồn trong References.
+V1 chỉ dùng global memory và kernel đơn giản để làm mốc GPU; lọc và xếp hạng keypoint đều trên GPU, sort dùng Thrust (CUDA Toolkit).
 """)
 code("v1", '# @title Mã chính, đo và kiểm chứng V1\nreport.run("v1", lambda: report.version(1))')
 md("""
@@ -144,13 +140,13 @@ md("""
 
 ### 6.1. V2 — Gom corner trước khi sort
 
-**Bottleneck cần kiểm tra.** V1 sort toàn bộ chỉ số pixel của mỗi octave, kể cả pixel không qua FAST/NMS. Bảng dưới lấy P2 và tỷ trọng E2E từ số đo V1 vừa chạy. Nó cho biết phần công việc này lớn đến đâu ở từng kích thước; nếu P2 không chi phối thì giới hạn cải thiện E2E cũng nhỏ.
+**Bottleneck cần kiểm tra.** V1 sort toàn bộ chỉ số pixel của mỗi octave, kể cả pixel không qua FAST/NMS. Bảng dưới cho thời gian P2 và tỷ trọng của nó trong E2E của V1.
 """)
 code("bottleneck_v1", '# @title Bằng chứng trước V2\nreport.run("bottleneck_v1", lambda: report.bottleneck(1, "p2_ms"))')
 md("""
 **Ý tưởng và cài đặt.** Kernel `compactCorners()` dùng atomic counter để gom các pixel còn hợp lệ; chỉ sort tập đó. Comparator vẫn tie-break bằng chỉ số pixel nên thứ tự atomic không thay kết quả. Truyền một scalar count về host để chọn độ dài sort, không đưa keypoint hay phép lọc/ranking về CPU. V2 giữ nguyên mọi bước còn lại của V1.
 
-**Kết quả và phân tích.** Các cell tiếp theo so correctness với V0, đo P2/E2E rồi tính tốc độ so V1. Compaction giảm dữ liệu sort nhưng thêm atomics, kernel launch và scalar transfers; ở ảnh nhỏ có thể chậm hơn. Nhận xét phải dựa bảng thực tế, không giả định V2 luôn thắng.
+**Kết quả và phân tích.** Compaction giảm dữ liệu cần sort nhưng thêm atomic, kernel launch và một lần chép scalar về host, nên ở ảnh nhỏ có thể không nhanh hơn. Hai cell dưới kiểm tra với V0 rồi so P2/E2E với V1.
 """)
 code("v2", '# @title Đo và kiểm chứng V2\nreport.run("v2", lambda: report.version(2))')
 code("analysis_v2", '# @title Tác động của compaction\nreport.run("analysis_v2", lambda: report.optimization_analysis(2))')
@@ -161,20 +157,20 @@ md("""
 """)
 code("bottleneck_v2", '# @title Bằng chứng trước V3\nreport.run("bottleneck_v2", lambda: report.bottleneck(2, "p5_ms"))')
 md("""
-**Ý tưởng và cài đặt.** V3 giữ compaction của V2, tách hypothesis generation và scoring. Trong `scoreWarps()`, lane xử lý các correspondence stride 32, rồi `__shfl_down_sync` gộp inlier count và tổng error. DLT/refinement giữ cùng phương pháp và tham số. Warp reduction đổi thứ tự cộng số thực, nên correctness phải kiểm tra hình học/ảnh trong tolerance; không mặc định mọi máy đều giống từng bit.
+**Ý tưởng và cài đặt.** V3 giữ compaction của V2, tách hypothesis generation và scoring. Trong `scoreWarps()`, lane xử lý các correspondence stride 32, rồi `__shfl_down_sync` gộp inlier count và tổng error. DLT/refinement giữ cùng phương pháp và tham số. Warp reduction đổi thứ tự cộng số thực nên correctness được kiểm theo tolerance.
 
-**Kết quả và phân tích.** So với V2, scoring có thêm kernel launch nhưng khai thác song song theo correspondence. Khi ít matches hoặc DLT chi phối P5, tối ưu này có thể ít tác dụng hoặc chậm hơn. Cell phân tích báo cả stage speedup và E2E speedup.
+**Kết quả và phân tích.** Scoring thêm một kernel launch nhưng song song theo correspondence; khi ít match hoặc DLT chi phối P5, lợi ích nhỏ. Cell phân tích báo speedup của P5 và của E2E.
 """)
 code("v3", '# @title Đo và kiểm chứng V3\nreport.run("v3", lambda: report.version(3))')
 code("analysis_v3", '# @title Tác động của warp scoring\nreport.run("analysis_v3", lambda: report.optimization_analysis(3))')
 md("""
 ### 6.3. V4 — Render panorama bằng FP32
 
-**Bottleneck.** Sau V3, bảng dưới cho thấy P6 (warping + blending) là stage lớn thứ hai và tăng theo diện tích canvas; trace Nsight của V3 (cell profiling) xếp `render` thứ hai, sau `harrisNms`, trong tổng thời gian kernel ở 4K (trên T4 lần lượt khoảng 23% và 47%). V4 xử lý `render` trước vì chỉ cần đổi kiểu số; `harrisNms` để dành cho V5. `renderPixel()` dùng FP64 cho phép chiếu, bilinear và feather. GPU phổ thông (T4, RTX 30xx) chạy FP64 chậm hơn FP32 32–64 lần.
+**Bottleneck.** Sau V3, bảng dưới cho thấy P6 (warping + blending) là stage lớn thứ hai và tăng theo diện tích canvas; trace Nsight của V3 (cell profiling) xếp `render` thứ hai, sau `harrisNms`, trong tổng thời gian kernel ở 4K. V4 xử lý `render` trước vì chỉ cần đổi kiểu số; `harrisNms` để dành cho V5. `renderPixel()` dùng FP64 cho phép chiếu, bilinear và feather. GPU phổ thông (T4, RTX 30xx) chạy FP64 chậm hơn FP32 32–64 lần.
 """)
 code("bottleneck_v3", '# @title Bằng chứng trước V4\nreport.run("bottleneck_v3", lambda: report.bottleneck(3, "p6_ms"))')
 md("""
-**Ý tưởng và cài đặt.** `renderFp32()` giữ nguyên thuật toán: inverse warp, bilinear, làm tròn màu và feather theo khoảng cách tới biên, nhưng tính bằng `float`. Sai số FP32 ở toạ độ ≤10⁴ px cỡ 10⁻³ px, nhỏ hơn nhiều so với một mức xám; chỉ vài pixel ở ngưỡng làm tròn có thể lệch ±1. Đây là tối ưu "reduced precision where quality allows" và được kiểm bằng MAE ≤1 so với V0. Mọi stage P1–P5 giữ nguyên V3.
+**Ý tưởng và cài đặt.** `renderFp32()` giữ nguyên thuật toán: inverse warp, bilinear, làm tròn màu và feather theo khoảng cách tới biên, nhưng tính bằng `float`. Sai số FP32 ở toạ độ ≤10⁴ px cỡ 10<sup>-3</sup> px, nhỏ hơn nhiều so với một mức xám; chỉ vài pixel ở ngưỡng làm tròn có thể lệch ±1. Đây là tối ưu "reduced precision where quality allows" và được kiểm bằng MAE ≤1 so với V0. Mọi stage P1–P5 giữ nguyên V3.
 
 **Kết quả và phân tích.** Kỳ vọng P6 giảm mạnh; E2E giảm theo tỷ trọng P6 trong bản trước (Amdahl).
 """)
@@ -197,19 +193,17 @@ code("profiler", '# @title Profiling và lệnh tái lập\nreport.run("profiler
 md("""
 ## 7. So sánh cuối cùng
 
-Bảng ghi từng cặp/kích thước, speedup E2E so V0 và bản trước. Chart tổng hợp dùng **cùng tập cấu hình thành công ở cả V0–V5** và lấy tỷ số của thời gian trung bình; không âm thầm bỏ failure khỏi bảng chi tiết. Các ô thiếu được giữ là thiếu. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
+Bảng ghi E2E và speedup (so V0 và so bản trước) cho từng cặp và kích thước; ô thiếu là cấu hình thất bại. Chart tổng hợp chỉ dùng các cấu hình thành công ở mọi version. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
 
-Cell Nsight (ở cuối mục 6) báo tổng duration CUDA thuần cho từng kernel, transfer và CUDA API, trên cùng cặp chuẩn ở V1–V5. Báo cáo E2E dùng các lượt đo riêng không bật profiler. Nếu thiếu trace, gói xuất được đánh dấu là bản phát triển.
+Cell Nsight (ở cuối mục 6) tóm tắt cho V1–V5, trên cùng cặp chuẩn: 5 kernel tốn thời gian GPU nhất, tổng thời gian transfer, và (ở V5) các CUDA API chiếm nhiều thời gian nhất. Bảng đầy đủ của `nsys stats` nằm trong `output/final/profiling/v*_stats.txt`. Số đo E2E lấy từ các lượt chạy không bật profiler.
 """)
 code("results", '# @title Bảng speedup, charts và breakdown\nreport.run("results", report.results)')
 md("""
 ## 8. Ảnh trước và sau khi ghép
 
-Gallery dùng ảnh đầu vào 1080p và panorama của từng version. Với mỗi cảnh, nhóm cần xem các cạnh công trình, bóng đôi và độ sáng vùng nối. Inlier/reprojection đo độ phù hợp của H với điểm khớp, chưa chứng minh toàn bộ ảnh ghép đẹp.
+Mỗi cảnh hiển thị ảnh A, B (1080p), panorama V0 và panorama V5; hai panorama phải trùng nhau. Inlier/reprojection chỉ đo độ khớp của H với các điểm khớp, nên cần nhìn thêm cạnh công trình, bóng đôi và vùng nối.
 
-Mỗi cảnh hiển thị ảnh A, B, panorama V0 và panorama của bản tối ưu cuối; hai panorama phải trùng nhau bằng mắt. Bảng failure liệt kê cấu hình thất bại.
-
-**Failure case — `river_sky_challenging`.** Hai khung gần như chỉ có trời và mây. Mây chuyển sắc mềm nên FAST (ngưỡng 20) tìm được rất ít góc, và BRIEF trên vùng mịn kém phân biệt. Ở 720p không còn đủ 4 điểm khớp tin cậy (V0 báo thiếu match, các bản GPU báo RANSAC không đủ 4 inlier), nên mọi version dừng trước warping (bảng failure). Ở 1080p và 4K, ảnh phóng lớn cho thêm vài match, nhưng các inlier dồn cả vào cột tàu sát mép dưới. Vì vậy H khớp tốt các điểm đó nhưng **sai hình học**: hai khung được cắt từ cùng một panorama nên H đúng chỉ là tịnh tiến ngang, còn H ước lượng có thành phần shear/scale. Dấu hiệu nhìn thấy là viền ảnh B bị nghiêng; vùng trời mịn che đi sai lệch. Số inlier/match của từng mức nằm trong metrics. Cách khắc phục: đòi inlier phân bố đều (ví dụ theo lưới), ngưỡng FAST thích nghi theo độ tương phản, descriptor dựa trên gradient hoặc tăng overlap. Cell cũng chạy đối chứng hai ảnh một màu để xác nhận cơ chế từ chối.
+**Failure case — `facade_challenging`.** Hai ảnh được chụp đúng hướng dẫn của đề (đứng yên, xoay máy), nhưng mặt tiền gồm các ô cột/ban công gần như giống hệt nhau. Descriptor của một góc ở ô này cũng giống góc tương ứng ở ô bên cạnh, nên ratio test loại phần lớn match và các match còn lại thường trỏ sai ô. RANSAC chọn H được nhiều match sai đồng thuận nhất: ảnh B bị đặt lệch so với vị trí thật, panorama có **bóng đôi** cột và lan can, và ở mức có ít inlier thì H còn méo phối cảnh. Inlier và reprojection vẫn trông hợp lý, nên chỉ nhìn số liệu không phát hiện được lỗi — phải nhìn ảnh. Số inlier/match của từng mức nằm trong metrics. Cách khắc phục: ưu tiên đặc trưng không lặp (cây, cột đèn, mép công trình), kiểm tra nhất quán sau warp (ví dụ NCC của vùng chồng lấp hoặc prior về overlap), descriptor ngữ cảnh rộng hơn, hoặc chụp sao cho vùng chồng lấp có vật thể không lặp. Cell cũng chạy đối chứng hai ảnh một màu để xác nhận cơ chế từ chối.
 """)
 code("gallery", '# @title Các cặp ảnh và kết quả\nreport.run("gallery", report.gallery)')
 md("""
@@ -217,7 +211,7 @@ md("""
 
 **Bài học.** (1) Mỗi tối ưu chỉ đáng giá theo tỷ trọng của stage nó nhắm tới: V3 tăng tốc phần chấm inlier nhưng P5 vốn nhỏ, nên E2E gần như không đổi; V4 và V5 nhắm đúng hai kernel lớn nhất trong trace nên E2E giảm rõ. (2) Trên GPU phổ thông, FP64 là cái bẫy: chỉ đổi sang FP32 hoặc số nguyên chính xác đã cho lợi lớn hơn mọi thay đổi mapping thread. (3) Kiểm tra chặt với V0 (hash, keypoint, matches, H, MAE) giúp tối ưu mạnh tay mà vẫn chứng minh được tính đúng.
 
-**Hạn chế.** Hai cảnh tự chụp được cắt từ panorama điện thoại nên gần như tịnh tiến, không có parallax/lệch sáng thực tế; site 3 dùng CMU. Ảnh gốc nhỏ hơn 4K nên mức lớn là ảnh phóng. Sau V5, phần lớn E2E không còn nằm trong kernel mà ở cấp phát `cudaMalloc`/`cudaFree` (kể cả bộ nhớ tạm của Thrust), sort và transfer pageable. Feather không xử lý ghosting do vật chuyển động.
+**Hạn chế.** Hai site panorama dùng ảnh đã được điện thoại chiếu trụ nên quan hệ A–B gần tịnh tiến; chỉ cặp giảng đường có phối cảnh và parallax thật, và vì hai ảnh chụp ở hai vị trí nên mặt tiền vẫn có bóng đôi nhẹ khi ảnh B được phóng lên 4K. Ảnh gốc nhỏ hơn 4K nên mức lớn là ảnh phóng. Sau V5, phần lớn E2E không còn nằm trong kernel mà ở cấp phát `cudaMalloc`/`cudaFree` (kể cả bộ nhớ tạm của Thrust), sort và transfer pageable. Feather không xử lý ghosting do vật chuyển động (người đi bộ ở cặp toà nhà).
 
 **Hướng tiếp theo.** Tái sử dụng workspace và caching allocator cho Thrust, pinned memory cho output, CUDA streams xử lý hai ảnh song song ở P1–P3, shared-memory tiling cho blur/FAST, và DLT/Jacobi theo warp. Về chất lượng: multi-band blending, bù phơi sáng và chiếu trụ cho panorama rộng.
 
@@ -232,11 +226,10 @@ md("""
 - Szeliski (2022), *Computer Vision: Algorithms and Applications*, 2nd edition. Warping và blending.
 - [NVIDIA CUDA Programming Guide — asynchronous execution/events](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html): cách đo stage/transfer bằng events.
 - [NVIDIA CCCL/Thrust](https://nvidia.github.io/cccl/): sort/sequence trên GPU; đây là thư viện CUDA Toolkit được dùng trong P2.
-- [OpenPano CMU, release 0.1](https://github.com/ppwwyyxx/OpenPano/releases/tag/0.1): cặp `cmu1_standard` (site 3).
 - [NVIDIA Nsight Systems](https://docs.nvidia.com/nsight-systems/): trace kernel/API dùng làm bằng chứng bottleneck.
-- [Repo nền tảng nhóm](https://github.com/TruongQuangPhat/cuda-image-stitching): baseline CPU và notebook Midterm. Bản Final hiện tại có thể chưa được push lên remote; source Final đi kèm trong `Group09_Final_Source.zip`.
+- [Repo nền tảng nhóm](https://github.com/TruongQuangPhat/cuda-image-stitching): baseline CPU và notebook Midterm; bản Final nằm ở nhánh `feature/final`. Source Final cũng đi kèm trong `Group09_Final_Source.zip`.
 
-**Khai báo AI.** Nhóm sử dụng OpenAI Codex và Anthropic Claude (Claude Code) để hỗ trợ đọc yêu cầu, phát triển mã C++/CUDA (gồm V4/V5) và helper, cắt ảnh dataset, thiết kế phép kiểm tra, debugging, soạn notebook và slide LaTeX. Nhóm cần kiểm chứng kết quả, chỉnh sửa theo hiểu biết của mình và giải thích được code trong bảo vệ. Không có số đo GPU hoặc ảnh panorama giả được điền trước trong notebook này; mọi bảng/ảnh được tạo khi chạy.
+**Khai báo AI.** Nhóm sử dụng OpenAI Codex và Anthropic Claude (Claude Code) để hỗ trợ đọc yêu cầu, phát triển mã C++/CUDA (gồm V4/V5) và helper, cắt ảnh dataset, thiết kế phép kiểm tra, debugging, soạn notebook và slide LaTeX. Nhóm chịu trách nhiệm kiểm chứng kết quả và giải thích được code khi bảo vệ. Không có số đo GPU hoặc ảnh panorama giả được điền trước trong notebook này; mọi bảng/ảnh được tạo khi chạy.
 """)
 code("export", '# @title Kiểm tra và lưu báo cáo\nreport.run("export", report.finish)')
 
@@ -247,6 +240,17 @@ for i, cell in enumerate(cells):
     cell.setdefault("id", f"markdown_{i}")
 if __name__ == "__main__":
     path = Path(__file__).resolve().parent.parent / "Group09_Final.ipynb"
+    if "--pin" in sys.argv:
+        # --pin URL SHA256: write only the notebook with the released source pinned; the ZIP stays as released.
+        url, sha = sys.argv[sys.argv.index("--pin") + 1:sys.argv.index("--pin") + 3]
+        assert url.startswith("https://") and len(sha) == 64, "Cần URL HTTPS và SHA-256 64 ký tự"
+        setup = next(c for c in cells if c.get("id") == "setup")
+        text = "".join(setup["source"]) if isinstance(setup["source"], list) else setup["source"]
+        assert text.count('source_url, source_sha256 = "", ""') == 1
+        setup["source"] = text.replace('source_url, source_sha256 = "", ""', f'source_url, source_sha256 = "{url}", "{sha}"')
+        path.write_text(json.dumps(notebook, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(path)
+        sys.exit()
     if "--archive-only" not in sys.argv:
         path.write_text(json.dumps(notebook, ensure_ascii=False, indent=1), encoding="utf-8")
     print(support.package_sources(path, template=notebook))
