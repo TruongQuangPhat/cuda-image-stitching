@@ -2,7 +2,7 @@
 
 **Nhóm 09 — CSC14120 — Final Project**
 
-Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V0–V5; notebook giữ cách trình bày tiếng Việt, bảng tham số và gallery như báo cáo Midterm.
+Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V0–V6; notebook giữ cách trình bày tiếng Việt, bảng tham số và gallery như báo cáo Midterm.
 
 ## Cách chạy trên Colab
 
@@ -44,10 +44,11 @@ Ràng buộc: ít nhất 4 cặp, cặp `standard` thuộc ít nhất 3 `site` k
 | V3 | Giữ V2; một warp chấm inlier mỗi RANSAC hypothesis |
 | V4 | Giữ V3; render panorama (P6) bằng FP32 thay FP64 |
 | V5 | Giữ V4; Harris (P2) cộng dồn bằng int32 chính xác thay FP64 |
+| V6 | Giữ V5; một `cudaMalloc` (arena) cho mọi workspace biết trước kích thước, allocator riêng cho bộ nhớ tạm của Thrust sort |
 
 Cùng config: FAST-9/Harris/NMS, 8 octave scale 1,2, tối đa 2.000 keypoint/ảnh, rotated BRIEF 256 bit, Hamming ratio 0,8 với kiểm tra tương hỗ, normalized DLT với 2.000 RANSAC hypotheses, inverse bilinear warp và feather theo biên ảnh. Tọa độ keypoint theo tâm pixel thực của mỗi octave. Threshold RANSAC mặc định CLI là 3 px. Notebook scale theo input_width/800.
 
-V0 Final có blur preprocessing, sampling xorshift theo hypothesis và feather giải tích, nên được đo lại độc lập với V0 Midterm. Mọi thay đổi này áp dụng cho cả V0–V5. Source của Midterm và `Group09_Midterm.ipynb` vẫn được giữ để tham khảo.
+V0 Final có blur preprocessing, sampling xorshift theo hypothesis và feather giải tích, nên được đo lại độc lập với V0 Midterm. Mọi thay đổi này áp dụng cho cả V0–V6. Source của Midterm và `Group09_Midterm.ipynb` vẫn được giữ để tham khảo.
 
 ## Cấu trúc
 
@@ -66,7 +67,7 @@ src/
 ├── main.cu                         # Entry point; build chọn Final hoặc Midterm
 ├── pipeline.cpp / pipeline.h       # V0 Final, CLI, timing và metrics
 ├── geometry.h                      # DLT/RANSAC/render primitives chung CPU/device
-├── cuda_stitching.cu               # V1–V5, mọi stage GPU
+├── cuda_stitching.cu               # V1–V6, mọi stage GPU
 ├── common.h / cuda_utils.cuh       # I/O và compiler detection
 ├── versions.h / stb_impl.cpp       # Entry point cũ và PPM RGB8
 ├── v0_stitching.cpp                # Pipeline Midterm độc lập
@@ -126,7 +127,7 @@ output/final/
 ├── timings_v0.csv ... timings_v5.csv
 ├── checks_v*.json, failures_v*.json
 ├── summary.csv, comparison.csv, comparison.png, breakdown.png
-├── profiling/, readiness.json       # Nsight V1–V5 (kernel, transfer, CUDA API), điều kiện còn thiếu
+├── profiling/, readiness.json       # Nsight V1–V6 (kernel, transfer, CUDA API), điều kiện còn thiếu
 └── <pair>/<resolution>/v<0..5>/     # Panorama, raw metrics, trace, provenance và run.log
 ```
 

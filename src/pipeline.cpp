@@ -135,7 +135,7 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
 }
 
 int runFinal(int argc, char** argv) {
-    const char* usage = "Usage: stitch left.ppm right.ppm panorama.ppm --version 0|1|2|3|4|5 [--runs 5] [--metrics result.json] [--threshold 3] [--trace trace.json]\n";
+    const char* usage = "Usage: stitch left.ppm right.ppm panorama.ppm --version 0|1|2|3|4|5|6 [--runs 5] [--metrics result.json] [--threshold 3] [--trace trace.json]\n";
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << usage; return 0; }
     if (argc < 4) { std::cerr << usage; return 2; }
     try {
@@ -153,7 +153,7 @@ int runFinal(int argc, char** argv) {
             else if (flag == "--trace") trace_path = value;
             else throw std::runtime_error("Unknown flag: "+flag);
         }
-        if (config.version > 5 || config.runs < 1 || config.threshold <= 0) throw std::runtime_error("Invalid version/runs/threshold");
+        if (config.version > 6 || config.runs < 1 || config.threshold <= 0) throw std::runtime_error("Invalid version/runs/threshold");
         const auto a = io::readPpm(argv[1]), b = io::readPpm(argv[2]);
         std::string environment = "{\"gpu\":\"CPU-only build\"}";
 #ifdef STITCHING_CUDA

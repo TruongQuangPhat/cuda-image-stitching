@@ -27,9 +27,12 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "output/final"
 SIZES = {"small": (1280, 720), "medium": (1920, 1080), "large": (3840, 2160)}
 VERSIONS = {0: "V0 — Tuần tự", 1: "V1 — CUDA cơ bản", 2: "V2 — Gom corner trước sort", 3: "V3 — Warp chấm inlier",
-            4: "V4 — Render FP32", 5: "V5 — Harris tổng số nguyên"}
+            4: "V4 — Render FP32", 5: "V5 — Harris tổng số nguyên", 6: "V6 — Gom cấp phát (arena + Thrust allocator)"}
 GPU_VERSIONS = [v for v in VERSIONS if v]
-TARGET_STAGE = {2: "p2_ms", 3: "p5_ms", 4: "p6_ms", 5: "p2_ms"}
+# overhead_ms = E2E ngoài mọi stage event và transfer (xem with_overhead).
+TARGET_STAGE = {2: "p2_ms", 3: "p5_ms", 4: "p6_ms", 5: "p2_ms", 6: "overhead_ms"}
+# V6 chỉ đổi nơi lấy bộ nhớ thiết bị, nên output phải giống hệt bản trước từng byte.
+IDENTICAL_TO = {6: 5}
 STAGES = [f"p{i}_ms" for i in range(1, 7)]
 RUNS = 5
 DATASET_URL = "https://drive.usercontent.google.com/download?id=11Nbg77zkOizdNcY5vEmlybP60KTv5NUk&export=download&confirm=t"
@@ -385,6 +388,22 @@ def compare(reference_folder, candidate_folder, width, truth=None):
     return row
 
 
+def identical(reference_folder, candidate_folder):
+    """So output của hai version phải giống hệt: pixel panorama, H/counts trong metrics và toàn bộ trace."""
+    reference_folder, candidate_folder = Path(reference_folder), Path(candidate_folder)
+    folders = (reference_folder, candidate_folder)
+    if not all((f / name).is_file() for f in folders for name in ("metrics.json", "trace.json", "panorama.png")):
+        return {"identical": False, "identical_reason": "Thiếu output của bản đối chiếu"}
+    ref, cur = (json.loads((f / "metrics.json").read_text(encoding="utf-8")) for f in folders)
+    keys = ("keypoints_a", "keypoints_b", "matches", "inliers", "mean_reprojection_px", "canvas_width", "canvas_height", "H_B_to_A")
+    row = {"metrics_identical": all(ref[k] == cur[k] for k in keys),
+           "trace_identical": (reference_folder / "trace.json").read_bytes() == (candidate_folder / "trace.json").read_bytes()}
+    with Image.open(reference_folder / "panorama.png") as a, Image.open(candidate_folder / "panorama.png") as b:
+        row["pixels_identical"] = a.size == b.size and a.mode == b.mode and a.tobytes() == b.tobytes()
+    row["identical"] = all(row.values())
+    return row
+
+
 def correctness():
     from notebook_support import synthetic
     fixture = OUT / "correctness"
@@ -410,6 +429,9 @@ def correctness():
         for version in GPU_VERSIONS:
             runner.pair(a, b, Path(folder) / f"v{version}", version, runs=1, trace=True)
             row = compare(Path(folder) / "v0", Path(folder) / f"v{version}", 400, np.loadtxt(truth).reshape(3, 3))
+            if version in IDENTICAL_TO:
+                row.update(identical(Path(folder) / f"v{IDENTICAL_TO[version]}", Path(folder) / f"v{version}"))
+                row["pass"] = row["pass"] and row["identical"]
             rows.append({"case": Path(folder).name, **row})
     pd.DataFrame(rows).to_csv(OUT / "correctness.csv", index=False)
     display(pd.DataFrame(rows).rename(columns={"descriptor_bit_difference_fraction": "bit_diff", "projection_max_px": "H_max_px", "truth_max_px": "truth_max_px"}))
@@ -430,8 +452,11 @@ def measure(version):
             if version:
                 ref = folder.parent / "v0"
                 if (ref / "metrics.json").exists():
-                    checks.append({"pair_id": row.pair_id, "resolution": row.resolution,
-                                   **compare(ref, folder, row.width)})
+                    check = {"pair_id": row.pair_id, "resolution": row.resolution, **compare(ref, folder, row.width)}
+                    if version in IDENTICAL_TO:
+                        check.update(identical(folder.parent / f"v{IDENTICAL_TO[version]}", folder))
+                        check["pass"] = check["pass"] and check["identical"]
+                    checks.append(check)
                 else:
                     checks.append({"pair_id": row.pair_id, "resolution": row.resolution, "version": version, "pass": False,
                                    "reason": "V0 failed: cannot verify this successful GPU output"})
@@ -454,15 +479,23 @@ def measure(version):
                     "response_max_difference": "Response Δ", "angle_max_difference_rad": "Angle Δ rad",
                     "descriptor_bit_difference_fraction": "Bit Δ", "match_indices_equal": "Pair indices =",
                     "match_distances_equal": "Distances =", "projection_max_px": "H Δ px", "canvas_equal": "Canvas =",
-                    "image_mae": "MAE", "pass": "Pass"}))
+                    "image_mae": "MAE", "identical": f"= V{IDENTICAL_TO.get(version, '')} từng byte", "pass": "Pass"}))
         assert all(c["pass"] for c in checks), "Có output GPU không nhất quán V0; xem checks_v*.json"
     if failures:
         display(pd.DataFrame(failures))
 
 
+def with_overhead(data):
+    """E2E không nằm trong stage event hay transfer nào: cấp phát workspace trước H2D, launch/host work giữa các timer."""
+    data = data.copy()
+    data["overhead_ms"] = data.e2e_ms - data.kernel_ms - data.h2d_ms - data.d2h_ms
+    return data
+
+
 def bottleneck(version, stage):
-    data = pd.read_csv(OUT / f"timings_v{version}.csv")
-    mean = data.groupby("resolution")[STAGES + ["e2e_ms"]].mean().reindex(SIZES)
+    data = with_overhead(pd.read_csv(OUT / f"timings_v{version}.csv"))
+    extra = [] if stage in STAGES else ["kernel_ms", "h2d_ms", "d2h_ms", stage]
+    mean = data.groupby("resolution")[STAGES + extra + ["e2e_ms"]].mean().reindex(SIZES)
     mean["stage_target"] = stage
     mean["target_fraction_pct"] = mean[stage] / mean.e2e_ms * 100
     mean["dominant_stage"] = mean[STAGES].idxmax(axis=1)
@@ -478,7 +511,8 @@ def implementation(version):
         path = ROOT / "src/cuda_stitching.cu"
         names = {1: ["__global__ void grayscale(", "__global__ void matchBasic(", "__global__ void hypotheses(", "__global__ void render("],
                  2: ["__global__ void compactCorners("], 3: ["__global__ void scoreWarps("],
-                 4: ["__device__ bool sampleF(", "__global__ void renderFp32("], 5: ["__global__ void harrisNms("]}[version]
+                 4: ["__device__ bool sampleF(", "__global__ void renderFp32("], 5: ["__global__ void harrisNms("],
+                 6: ["class Arena", "class ThrustScratch", "struct ThrustAllocator", "template<class T, class Order> void sortRange("]}[version]
     text = path.read_text(encoding="utf-8")
     for name in names:
         start = text.index(name)
@@ -498,8 +532,8 @@ def version(number):
 
 
 def optimization_analysis(version):
-    previous = pd.read_csv(OUT / f"timings_v{version-1}.csv")
-    current = pd.read_csv(OUT / f"timings_v{version}.csv")
+    previous = with_overhead(pd.read_csv(OUT / f"timings_v{version-1}.csv"))
+    current = with_overhead(pd.read_csv(OUT / f"timings_v{version}.csv"))
     stage = TARGET_STAGE[version]
     old = previous.groupby(["pair_id", "resolution"])[[stage, "e2e_ms"]].mean()
     new = current.groupby(["pair_id", "resolution"])[[stage, "e2e_ms"]].mean()
@@ -602,58 +636,115 @@ def short_stats(text, rows=8, width=150):
     return "\n".join(kept)
 
 
-def profiler():
-    target = OUT / "profiling"
-    target.mkdir(exist_ok=True)
+def nsys_tool():
     if runner.prefix:
         try:
-            tool = runner.command(["which", NSYS]).strip()
+            return runner.command(["which", NSYS]).strip()
         except RuntimeError:
-            tool = None
-    else:
-        tool = shutil.which(NSYS)
-    relative = lambda path: Path(path).resolve().relative_to(ROOT).as_posix()
-    profiles = []
+            return None
+    return shutil.which(NSYS)
+
+
+def profile_input(versions):
+    """Cặp chuẩn lớn nhất đã đo đủ các version cần profile, để mọi trace dùng cùng input."""
     inputs = pd.read_csv(OUT / "inputs.csv")
     candidates = inputs[inputs.pair_type == "standard"]
     rows = (row for level in reversed(SIZES) for row in candidates[candidates.resolution == level].itertuples()
-            if all((OUT / row.pair_id / row.resolution / f"v{v}" / "measurement.json").is_file() for v in VERSIONS))
+            if all((OUT / row.pair_id / row.resolution / f"v{v}" / "measurement.json").is_file() for v in versions))
     row = next(rows, None)
     if row is None:
         raise RuntimeError("Thiếu cặp chuẩn đã chạy mọi version để profile cùng input")
+    return row
+
+
+def nsys_profile(version, row, tool):
+    """Một trace Nsight (warm-up + RUNS lượt) và stats kernel/transfer/CUDA API; trả về (manifest, stats text)."""
+    target = OUT / "profiling"
+    target.mkdir(exist_ok=True)
+    relative = lambda path: Path(path).resolve().relative_to(ROOT).as_posix()
+    stem = target / f"v{version}"
+    command = [NSYS, "profile", "--force-overwrite=true", "--trace=cuda,nvtx,osrt", "--output",
+               relative(stem), "./build/stitch", relative(ROOT / row.a), relative(ROOT / row.b),
+               relative(stem.with_suffix(".ppm")), "--version", str(version), "--runs", str(RUNS),
+               "--threshold", str(3 * row.width / 800)]
+    run = {"version": version, "command": command, "success": False}
+    stats = target / f"v{version}_stats.txt"
+    stats.unlink(missing_ok=True)
+    output = None
+    if tool:
+        try:
+            runner.command(command, target / f"v{version}.log")
+            runner.command([NSYS, "stats", "--force-export=true", "--report", "cuda_gpu_kern_sum,cuda_gpu_mem_time_sum,cuda_api_sum",
+                            relative(stem.with_suffix(".nsys-rep"))], stats)
+            stem.with_suffix(".ppm").unlink(missing_ok=True)  # panorama already measured; saves disk
+            stem.with_suffix(".sqlite").unlink(missing_ok=True)
+            output = stats.read_text(encoding="utf-8")
+            expected = ["harrisNms", "hypotheses", *(["scoreWarps"] if version >= 3 else []),
+                        "renderFp32" if version >= 4 else "render("]
+            if any(kernel not in output for kernel in expected) or "Total Time (ns)" not in output:
+                raise RuntimeError("Nsight chưa thu đủ kernel events")
+            run.update(success=True, stats_sha256=digest(stats))
+        except RuntimeError as error:
+            run["reason"] = str(error)
+            output = None
+            print("Profiler không chạy được; giữ log và timing evidence:", error)
+    else:
+        run["reason"] = "Không tìm thấy Nsight Systems"
+        print(run["reason"])
+    return run, output
+
+
+def profiler():
+    tool = nsys_tool()
+    profiles = []
+    row = profile_input(VERSIONS)
     print(f"Nsight {row.pair_id}/{row.resolution}, V1–V{max(VERSIONS)}. Mỗi trace gồm warm-up và {RUNS} lượt đo.")
     for version in GPU_VERSIONS:
-        stem = target / f"v{version}"
-        command = [NSYS, "profile", "--force-overwrite=true", "--trace=cuda,nvtx,osrt", "--output",
-                   relative(stem), "./build/stitch", relative(ROOT / row.a), relative(ROOT / row.b),
-                   relative(stem.with_suffix(".ppm")), "--version", str(version), "--runs", str(RUNS),
-                   "--threshold", str(3 * row.width / 800)]
-        run = {"version": version, "command": command, "success": False}
+        run, output = nsys_profile(version, row, tool)
         profiles.append(run)
-        stats = target / f"v{version}_stats.txt"
-        stats.unlink(missing_ok=True)
-        if tool:
-            try:
-                runner.command(command, target / f"v{version}.log")
-                runner.command([NSYS, "stats", "--force-export=true", "--report", "cuda_gpu_kern_sum,cuda_gpu_mem_time_sum,cuda_api_sum",
-                                relative(stem.with_suffix(".nsys-rep"))], stats)
-                stem.with_suffix(".ppm").unlink(missing_ok=True)  # panorama already measured; saves disk
-                stem.with_suffix(".sqlite").unlink(missing_ok=True)
-                output = stats.read_text(encoding="utf-8")
-                expected = ["harrisNms", "hypotheses", *(["scoreWarps"] if version >= 3 else []),
-                            "renderFp32" if version >= 4 else "render("]
-                if any(kernel not in output for kernel in expected) or "Total Time (ns)" not in output:
-                    raise RuntimeError("Nsight chưa thu đủ kernel events")
-                run.update(success=True, stats_sha256=digest(stats))
-                print(f"V{version} — tổng duration CUDA và transfers từ Nsight (top kernel)\n{short_stats(output)}")
-            except RuntimeError as error:
-                run["reason"] = str(error)
-                print("Profiler không chạy được; giữ log và timing evidence:", error)
-        else:
-            run["reason"] = "Không tìm thấy Nsight Systems"
-            print(run["reason"])
+        if run["success"]:
+            print(f"V{version} — tổng duration CUDA và transfers từ Nsight (top kernel)\n{short_stats(output)}")
     result = {"session": SESSION, "pair_id": row.pair_id, "resolution": row.resolution, "profiles": profiles}
-    (target / "commands.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    (OUT / "profiling" / "commands.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def cuda_api_table(text):
+    """Bảng cuda_api_sum trong output `nsys stats`: Time (%), Total Time (ns), Num Calls, Name."""
+    rows, inside, body = [], False, False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("** "):
+            inside, body = "cuda_api_sum" in s, False
+        elif inside and s.startswith("Time (%)"):
+            body = True
+        elif inside and body and s and not s.startswith("--"):
+            parts = s.split()
+            try:
+                # Newer nsys prints thousands separators (274,546,184).
+                rows.append({"Name": parts[-1], "Time (%)": float(parts[0].replace(",", "")),
+                             "Total Time (ns)": int(parts[1].replace(",", "")), "Num Calls": int(parts[2].replace(",", ""))})
+            except (ValueError, IndexError):
+                pass
+    return pd.DataFrame(rows, columns=["Name", "Time (%)", "Total Time (ns)", "Num Calls"])
+
+
+def allocation_bottleneck(version):
+    """Nsight cuda_api_sum của một version: tỷ trọng thời gian CUDA API và số lần gọi cudaMalloc/cudaFree."""
+    row = profile_input([v for v in VERSIONS if v <= version])
+    print(f"Nsight V{version} trên {row.pair_id}/{row.resolution}; trace gồm warm-up và {RUNS} lượt đo ({RUNS + 1} lần cudaPipeline).")
+    run, output = nsys_profile(version, row, nsys_tool())
+    if not run["success"]:
+        return
+    table = cuda_api_table(output)
+    if table.empty:
+        print("Không đọc được bảng cuda_api_sum; xem", OUT / f"profiling/v{version}_stats.txt")
+        return
+    allocation = table[table.Name.str.match(r"cuda(Malloc|Free)")].copy()
+    allocation["Lần gọi / lượt"] = allocation["Num Calls"] / (RUNS + 1)
+    allocation["Total Time (ms)"] = allocation["Total Time (ns)"] / 1e6
+    display(allocation[["Name", "Time (%)", "Total Time (ms)", "Num Calls", "Lần gọi / lượt"]])
+    print(f"cudaMalloc/cudaFree chiếm {allocation['Time (%)'].sum():.1f}% tổng thời gian CUDA API của trace.")
+    print("Time (%) là tỷ trọng trong thời gian host nằm trong CUDA API, không phải tỷ trọng E2E.")
 
 
 def finish():

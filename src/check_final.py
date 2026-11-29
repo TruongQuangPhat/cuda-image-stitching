@@ -43,9 +43,16 @@ oracle_h /= oracle_h[2, 2]
 np.testing.assert_allclose(actual_h, oracle_h, atol=1e-8, rtol=1e-8)
 print("PASS: grayscale, blur, pixel centers, descriptors, mutual matching, canvas and DLT/SVD")
 
-versions = [0] if "--cpu-only" in sys.argv else [0, 1, 2, 3]
+versions = [0] if "--cpu-only" in sys.argv else sorted(report.VERSIONS)
 if versions != [0]:
     report.correctness()
+    # V6 only changes device allocation: every synthetic case must reproduce V5 exactly.
+    cases = sorted((folder / "correctness").glob("*/v6/metrics.json"))
+    assert cases, "Không có output V6 trong correctness"
+    for metrics in cases:
+        result = report.identical(metrics.parent.parent / "v5", metrics.parent)
+        assert result["identical"], f"V6 khác V5 ở {metrics.parent}: {result}"
+    print(f"PASS: V6 giống hệt V5 (pixel panorama, H, counts, trace) trên {len(cases)} case synthetic")
 image = folder / "flat.ppm"
 Image.new("RGB", (64, 64), (0, 0, 0)).save(image)
 checks = []
@@ -56,7 +63,7 @@ for version in versions:
         checks.append({"test": "no_features", "version": version, "pass": True})
     else:
         raise AssertionError("Flat image must fail without producing a valid panorama")
-for args in (["--version", "4"], ["--version", "0.5"], ["--runs", "0"],
+for args in (["--version", "7"], ["--version", "0.5"], ["--runs", "0"],
              ["--threshold", "nan"], ["--unknown", "1"], ["--runs"]):
     try:
         report.runner.command(["./build/stitch", "missing.ppm", "missing.ppm", "unused.ppm", *args])

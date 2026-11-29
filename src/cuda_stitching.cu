@@ -1,5 +1,6 @@
 // V1: straightforward GPU stages. V2 compacts corners before sorting; V3 adds warp RANSAC scoring;
-// V4 renders the panorama in FP32 instead of FP64; V5 accumulates Harris sums in exact int32.
+// V4 renders the panorama in FP32 instead of FP64; V5 accumulates Harris sums in exact int32;
+// V6 takes every fixed-size device buffer from one arena and feeds Thrust a grow-only scratch allocator.
 // Algorithms match orb.cpp / matching.cpp and the shared geometry.h reference.
 #include "pipeline.h"
 #include "geometry.h"
@@ -7,12 +8,14 @@
 #include <thrust/execution_policy.h>
 #include <thrust/sequence.h>
 #include <thrust/sort.h>
+#include <thrust/system/cuda/execution_policy.h>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <vector>
 
 namespace stitching {
 namespace {
@@ -20,10 +23,36 @@ using namespace geometry;
 void check(cudaError_t status) {
     if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
 }
+// V6: one cudaMalloc for all workspace buffers whose size is known before H2D, carved with a bump pointer.
+// 256 B is cudaMalloc's own alignment, so every sub-buffer starts exactly as aligned as a separate allocation.
+class Arena {
+public:
+    static constexpr std::size_t kAlignment = 256;
+    static std::size_t aligned(std::size_t bytes) { return (bytes+kAlignment-1)/kAlignment*kAlignment; }
+    explicit Arena(std::size_t bytes): capacity(bytes) { check(cudaMalloc(reinterpret_cast<void**>(&base),bytes)); }
+    ~Arena() { if (base) cudaFree(base); }
+    Arena(const Arena&) = delete;
+    Arena& operator=(const Arena&) = delete;
+    void* take(std::size_t bytes) {
+        const std::size_t size = aligned(bytes);
+        // The plan and the buffers are written separately; a mismatch must fail loudly, never overlap.
+        if (size > capacity-used) throw std::runtime_error("GPU arena: plan is "+std::to_string(capacity)
+            +" bytes, cannot place "+std::to_string(bytes)+" more after "+std::to_string(used));
+        void* p = base+used; used += size; return p;
+    }
+private:
+    std::size_t capacity = 0, used = 0;
+    char* base = nullptr;
+};
+template<class T> void planBytes(std::size_t& total, std::size_t count) { total += Arena::aligned(count*sizeof(T)); }
 template<class T> struct Buffer {
     T* p = nullptr;
-    explicit Buffer(std::size_t count) { check(cudaMalloc(reinterpret_cast<void**>(&p),count*sizeof(T))); }
-    ~Buffer() { if (p) cudaFree(p); }
+    bool owned = true; // false: the memory belongs to an Arena (V6), which frees it once.
+    explicit Buffer(std::size_t count, Arena* arena = nullptr): owned(arena == nullptr) {
+        if (arena) p = static_cast<T*>(arena->take(count*sizeof(T)));
+        else check(cudaMalloc(reinterpret_cast<void**>(&p),count*sizeof(T)));
+    }
+    ~Buffer() { if (p && owned) cudaFree(p); }
     Buffer(const Buffer&) = delete;
     Buffer& operator=(const Buffer&) = delete;
 };
@@ -44,24 +73,99 @@ struct Status { int na = 0, nb = 0, nm = 0; Model model; Canvas canvas; };
 struct Level {
     int width, height; float scale;
     Buffer<unsigned char> pixels;
-    Level(int w, int h, float s): width(w), height(h), scale(s), pixels(static_cast<std::size_t>(w)*h) {}
+    Level(int w, int h, float s, Arena* arena): width(w), height(h), scale(s), pixels(static_cast<std::size_t>(w)*h,arena) {}
 };
+struct LevelShape { int width, height; float scale; };
+// Octave sizes, shared by the allocation and by the V6 arena plan.
+std::vector<LevelShape> pyramidShape(int w, int h) {
+    std::vector<LevelShape> shape{{w,h,1}};
+    for (int i = 1; i < 8; ++i) {
+        const float scale = std::pow(1.2f,static_cast<float>(i));
+        const int lw = static_cast<int>(std::lround(w/scale)), lh = static_cast<int>(std::lround(h/scale));
+        if (31 > (lw-1)/2 || 31 > (lh-1)/2) break;
+        shape.push_back({lw,lh,scale});
+    }
+    return shape;
+}
 struct DeviceImage {
     int width, height;
     Buffer<unsigned char> rgb;
     std::vector<std::unique_ptr<Level>> levels;
-    Buffer<Feature> candidates{8*kFeatures}, features{kFeatures};
-    Buffer<Descriptor> descriptors{kFeatures};
-    DeviceImage(int w, int h): width(w), height(h), rgb(static_cast<std::size_t>(w)*h*3) {
-        levels.emplace_back(std::make_unique<Level>(w,h,1));
-        for (int i = 1; i < 8; ++i) {
-            const float scale = std::pow(1.2f,static_cast<float>(i));
-            const int lw = static_cast<int>(std::lround(w/scale)), lh = static_cast<int>(std::lround(h/scale));
-            if (31 > (lw-1)/2 || 31 > (lh-1)/2) break;
-            levels.emplace_back(std::make_unique<Level>(lw,lh,scale));
-        }
+    Buffer<Feature> candidates, features;
+    Buffer<Descriptor> descriptors;
+    // arena == nullptr (V1-V5): every buffer is its own cudaMalloc, as before.
+    DeviceImage(int w, int h, Arena* arena): width(w), height(h), rgb(static_cast<std::size_t>(w)*h*3,arena),
+        candidates(8*kFeatures,arena), features(kFeatures,arena), descriptors(kFeatures,arena) {
+        for (const auto& level : pyramidShape(w,h))
+            levels.emplace_back(std::make_unique<Level>(level.width,level.height,level.scale,arena));
+    }
+    static std::size_t arenaBytes(int w, int h) {
+        std::size_t total = 0;
+        planBytes<unsigned char>(total,static_cast<std::size_t>(w)*h*3);
+        for (const auto& level : pyramidShape(w,h)) planBytes<unsigned char>(total,static_cast<std::size_t>(level.width)*level.height);
+        planBytes<Feature>(total,8*kFeatures); planBytes<Feature>(total,kFeatures); planBytes<Descriptor>(total,kFeatures);
+        return total;
     }
 };
+// V6: Thrust temporaries from a region that only grows, instead of cudaMalloc/cudaFree inside every sort.
+// Thrust calls deallocate before the next sort starts, so with no live block the region is reused from offset 0.
+// All sorts and kernels run on the default stream, so reuse is ordered after the previous sort's kernels.
+class ThrustScratch {
+public:
+    ThrustScratch(void* region, std::size_t bytes): base(static_cast<char*>(region)), capacity(bytes) {}
+    ~ThrustScratch() {
+        if (grown) cudaFree(grown);
+        for (char* block : spill) cudaFree(block);
+    }
+    ThrustScratch(const ThrustScratch&) = delete;
+    ThrustScratch& operator=(const ThrustScratch&) = delete;
+    char* allocate(std::size_t bytes) {
+        const std::size_t size = Arena::aligned(bytes);
+        if (!live) used = 0;
+        if (size > capacity-used) {
+            // Live blocks pin the current region: hand out a separate block rather than write past its end.
+            if (live) return spillBlock(size);
+            grow(std::max(size,2*capacity));
+        }
+        char* p = base+used; used += size; ++live; return p;
+    }
+    void deallocate(char* p) {
+        const auto it = std::find(spill.begin(),spill.end(),p);
+        if (it != spill.end()) { cudaFree(p); spill.erase(it); return; }
+        if (live) --live;
+    }
+private:
+    void grow(std::size_t bytes) {
+        char* block = nullptr;
+        check(cudaMalloc(reinterpret_cast<void**>(&block),bytes));
+        if (grown) cudaFree(grown); // The arena part is just left unused; the arena frees it.
+        grown = base = block; capacity = bytes; used = 0;
+    }
+    char* spillBlock(std::size_t bytes) {
+        char* block = nullptr;
+        check(cudaMalloc(reinterpret_cast<void**>(&block),bytes));
+        spill.push_back(block); return block;
+    }
+    char* base = nullptr;
+    std::size_t capacity = 0, used = 0;
+    int live = 0;
+    char* grown = nullptr;
+    std::vector<char*> spill;
+};
+// The allocator interface thrust::cuda::par(allocator) expects for temporary storage.
+struct ThrustAllocator {
+    using value_type = char;
+    ThrustScratch* scratch;
+    char* allocate(std::ptrdiff_t bytes) { return scratch->allocate(static_cast<std::size_t>(bytes)); }
+    void deallocate(char* p, std::size_t) { scratch->deallocate(p); }
+};
+// scratch == nullptr (V1-V5): thrust::device, Thrust allocates its own temporaries.
+template<class T, class Order> void sortRange(ThrustScratch* scratch, T* first, T* last, Order order) {
+    if (scratch) {
+        ThrustAllocator allocator{scratch};
+        thrust::sort(thrust::cuda::par(allocator),first,last,order);
+    } else thrust::sort(thrust::device,first,last,order);
+}
 __device__ int bounded(int x, int high) { return x < 0 ? 0 : (x > high ? high : x); }
 __global__ void grayscale(const unsigned char* rgb, unsigned char* gray, int n) {
     const int i = blockIdx.x*blockDim.x+threadIdx.x;
@@ -341,7 +445,7 @@ std::vector<int> quotas(int levels) {
     return counts;
 }
 void detection(DeviceImage& image, unsigned char* temporary, unsigned char* scores, float* response,
-               int* indices, int* kept, int version, double& control_ms) {
+               int* indices, int* kept, int version, ThrustScratch* scratch, double& control_ms) {
     const auto quota = quotas(static_cast<int>(image.levels.size())); // Config only, independent of image pixels.
     for (std::size_t i = 0; i < image.levels.size(); ++i) {
         const auto& level = *image.levels[i]; const int n = level.width*level.height;
@@ -359,13 +463,13 @@ void detection(DeviceImage& image, unsigned char* temporary, unsigned char* scor
             Timer transfer;
             control_ms += transfer.measure([&] { check(cudaMemcpyAsync(&candidate_count,kept,sizeof(int),cudaMemcpyDeviceToHost)); });
         } else thrust::sequence(thrust::device,indices,indices+n);
-        thrust::sort(thrust::device,indices,indices+candidate_count,ResponseOrder{response});
+        sortRange(scratch,indices,indices+candidate_count,ResponseOrder{response});
         candidates<<<(kFeatures+255)/256,256>>>(indices,response,image.candidates.p+i*kFeatures,
             level.width,level.height,image.width,image.height,candidate_count,static_cast<int>(i),quota[i]);
     }
-    thrust::sort(thrust::device,image.candidates.p,image.candidates.p+image.levels.size()*kFeatures,FeatureOrder{true});
+    sortRange(scratch,image.candidates.p,image.candidates.p+image.levels.size()*kFeatures,FeatureOrder{true});
     check(cudaMemcpyAsync(image.features.p,image.candidates.p,kFeatures*sizeof(Feature),cudaMemcpyDeviceToDevice));
-    thrust::sort(thrust::device,image.features.p,image.features.p+kFeatures,FeatureOrder{false});
+    sortRange(scratch,image.features.p,image.features.p+kFeatures,FeatureOrder{false});
 }
 void description(DeviceImage& image, unsigned char* temporary, const int* pattern) {
     for (std::size_t i = 0; i < image.levels.size(); ++i) {
@@ -414,12 +518,33 @@ std::string cudaEnvironment() {
 
 PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage& b, const PipelineConfig& config) {
     const auto begin = std::chrono::steady_clock::now();
-    DeviceImage da(a.width,a.height), db(b.width,b.height);
     const auto max_pixels = std::max(static_cast<std::size_t>(a.width)*a.height,static_cast<std::size_t>(b.width)*b.height);
-    Buffer<unsigned char> temporary(max_pixels), scores(max_pixels);
-    Buffer<float> response(max_pixels); Buffer<int> indices(max_pixels), pattern(1024), inliers(kFeatures), kept(1), reverse(kFeatures);
-    Buffer<Match> matches(kFeatures), compact(kFeatures);
-    Buffer<PointPair> points(kFeatures); Buffer<Model> models(kIterations); Buffer<Status> status(1);
+    // V6: the arena is created here, inside the E2E interval of this call, exactly where V1-V5 call cudaMalloc.
+    // It is freed when this call returns: nothing is kept across --runs iterations or carried over from the warm-up.
+    std::unique_ptr<Arena> arena;
+    std::size_t thrust_bytes = 0;
+    if (config.version >= 6) {
+        // Largest sort is <= max_pixels int indices or the 8-octave candidate list; merge sort needs about one
+        // key buffer of that size plus small partition arrays. ThrustScratch still grows if Thrust asks for more.
+        thrust_bytes = Arena::aligned(std::max(max_pixels*sizeof(int),8*kFeatures*sizeof(Feature)))+(std::size_t{1}<<20);
+        // Must list the same buffers, in any order, as the constructors below; Arena::take checks the total.
+        std::size_t total = DeviceImage::arenaBytes(a.width,a.height)+DeviceImage::arenaBytes(b.width,b.height)+thrust_bytes;
+        planBytes<unsigned char>(total,max_pixels); planBytes<unsigned char>(total,max_pixels);
+        planBytes<float>(total,max_pixels); planBytes<int>(total,max_pixels); planBytes<int>(total,1024);
+        planBytes<int>(total,kFeatures); planBytes<int>(total,1); planBytes<int>(total,kFeatures);
+        planBytes<Match>(total,kFeatures); planBytes<Match>(total,kFeatures);
+        planBytes<PointPair>(total,kFeatures); planBytes<Model>(total,kIterations); planBytes<Status>(total,1);
+        arena = std::make_unique<Arena>(total);
+    }
+    Arena* pool = arena.get(); // nullptr for V1-V5
+    DeviceImage da(a.width,a.height,pool), db(b.width,b.height,pool);
+    Buffer<unsigned char> temporary(max_pixels,pool), scores(max_pixels,pool);
+    Buffer<float> response(max_pixels,pool); Buffer<int> indices(max_pixels,pool), pattern(1024,pool), inliers(kFeatures,pool),
+        kept(1,pool), reverse(kFeatures,pool);
+    Buffer<Match> matches(kFeatures,pool), compact(kFeatures,pool);
+    Buffer<PointPair> points(kFeatures,pool); Buffer<Model> models(kIterations,pool); Buffer<Status> status(1,pool);
+    std::unique_ptr<ThrustScratch> scratch;
+    if (pool) scratch = std::make_unique<ThrustScratch>(pool->take(thrust_bytes),thrust_bytes);
     Timer timer; PipelineResult out; Status host;
     const auto coordinates = orb::patternCoordinates();
     out.h2d_ms = timer.measure([&] {
@@ -436,8 +561,8 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
     });
     double control_ms = 0;
     out.stage_ms[1] = timer.measure([&] {
-        detection(da,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,control_ms);
-        detection(db,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,control_ms);
+        detection(da,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,scratch.get(),control_ms);
+        detection(db,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,scratch.get(),control_ms);
         countFeatures<<<1,1>>>(da.features.p,db.features.p,status.p);
     });
     out.stage_ms[1] = std::max(0.0,out.stage_ms[1]-control_ms);
@@ -462,6 +587,8 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
         throw std::runtime_error("GPU: canvas "+std::to_string(host.canvas.width)+"x"
             +std::to_string(host.canvas.height)+" needs "+std::to_string(panorama_bytes)
             +" device bytes; "+std::to_string(free_bytes)+" available");
+    // Canvas size is only known after P5 copies Status back, so the panorama cannot be in the arena planned
+    // before H2D. It stays a separate cudaMalloc in every version, after the cudaMemGetInfo check above.
     Buffer<unsigned char> panorama(panorama_bytes);
     out.stage_ms[5] = timer.measure([&] {
         if (config.version >= 4) renderFp32<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama.p);

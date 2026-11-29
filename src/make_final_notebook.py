@@ -23,7 +23,7 @@ md("""
 # Ghép ảnh panorama
 **Nhóm 09 — Lập trình song song — Báo cáo cuối kỳ**
 
-Nhóm xây dựng pipeline ghép hai ảnh có vùng chồng lấp bằng C++17/CUDA. V0 chạy một luồng CPU; V1 đưa mọi stage lên GPU; V2–V5 là bốn bản tối ưu, mỗi bản một ý chính và kế thừa bản trước: gom corner trước sort (V2), warp chấm inlier RANSAC (V3), render FP32 (V4) và Harris bằng tổng số nguyên chính xác (V5). Các phiên bản dùng cùng phương pháp, tham số và ảnh đầu vào.
+Nhóm xây dựng pipeline ghép hai ảnh có vùng chồng lấp bằng C++17/CUDA. V0 chạy một luồng CPU; V1 đưa mọi stage lên GPU; V2–V6 là năm bản tối ưu, mỗi bản một ý chính và kế thừa bản trước: gom corner trước sort (V2), warp chấm inlier RANSAC (V3), render FP32 (V4), Harris bằng tổng số nguyên chính xác (V5) và gom cấp phát bộ nhớ thiết bị (V6). Các phiên bản dùng cùng phương pháp, tham số và ảnh đầu vào.
 
 > **Dữ liệu:** hai cảnh tự chụp (bờ sông và sân trước toà nhà, chụp panorama bằng điện thoại rồi cắt thành cặp 16:9) cùng một cặp CMU/OpenPano công khai làm site 3 theo quyết định của nhóm. Cặp khó là vùng trời ít texture. Ảnh gốc nhỏ hơn 4K nên các mức lớn được phóng LANCZOS; bảng dữ liệu ghi rõ cột `upscaled`.
 
@@ -92,7 +92,7 @@ code("dataset", '# @title Chuẩn bị dữ liệu\nreport.run("dataset", report
 md("""
 ## 3. Phương pháp và tham số
 
-| Phần | Lựa chọn | Tham số chung V0–V5 |
+| Phần | Lựa chọn | Tham số chung V0–V6 |
 |---|---|---|
 | Gray/blur | BT.601 fixed point; binomial 5×5 | Luma 77/150/29, border clamp, làm tròn sau tổng trọng số |
 | Detection | FAST-9, NMS 3×3, Harris 7×7 | FAST 20; Harris k=0,04; border 31 px |
@@ -193,13 +193,34 @@ md("""
 """)
 code("v5", '# @title Đo và kiểm chứng V5\nreport.run("v5", lambda: report.version(5))')
 code("analysis_v5", '# @title Tác động của Harris số nguyên\nreport.run("analysis_v5", lambda: report.optimization_analysis(5))')
+md("""
+### 6.5. V6 — Gom cấp phát bộ nhớ
+
+**Bottleneck.** Sau V5, phần lớn E2E không còn nằm trong kernel. Bảng đầu lấy số đo V5 vừa chạy và tách `overhead_ms = e2e_ms − kernel_ms − h2d_ms − d2h_ms`: thời gian E2E không thuộc stage event hay transfer nào, chủ yếu là cấp phát workspace trước H2D. Mỗi lần gọi `cudaPipeline()` tạo từng `Buffer` bằng một `cudaMalloc` riêng: RGB và từng octave của hai ảnh, candidates/features/descriptors, các buffer P2 và matching/RANSAC. Thêm vào đó, mỗi `thrust::sort` trong P2 (mỗi octave mỗi ảnh, cộng hai sort chọn feature) tự `cudaMalloc`/`cudaFree` bộ nhớ tạm. `cudaFree` đồng bộ ngầm với device nên phần này nằm *trong* khoảng event của P2, không nằm trong `overhead_ms`. Bảng thứ hai là `cuda_api_sum` từ trace Nsight của V5 trên cùng input: tỷ trọng thời gian CUDA API và số lần gọi `cudaMalloc`/`cudaFree`. Teardown sau khi output sẵn sàng không tính vào E2E, nên `cudaFree` của các buffer chỉ ảnh hưởng qua phần nằm trong sort.
+""")
+code("bottleneck_v5", '# @title Bằng chứng trước V6\nreport.run("bottleneck_v5", lambda: (report.bottleneck(5, "overhead_ms"), report.allocation_bottleneck(5)))')
+md("""
+**Ý tưởng và cài đặt.** V6 giữ nguyên mọi kernel, tham số và thứ tự phép tính của V5; chỉ đổi nơi lấy bộ nhớ thiết bị.
+
+1. **Arena.** Trước khi cấp phát, `cudaPipeline()` cộng kích thước của mọi buffer đã biết trước (mọi thứ trừ panorama), mỗi buffer làm tròn lên bội 256 byte, rồi gọi `cudaMalloc` đúng một lần. `Arena::take()` chia vùng đó bằng bump pointer; `Buffer` lấy từ arena có `owned=false` nên destructor không `cudaFree`. Nếu kế hoạch và các buffer lệch nhau, `take()` báo lỗi thay vì ghi chồng.
+2. **Thrust allocator.** Ba lệnh sort nhận `thrust::cuda::par(allocator)`. `ThrustAllocator` lấy bộ nhớ tạm từ `ThrustScratch`: một vùng ở cuối arena, đủ cho sort lớn nhất theo ước lượng. Vùng chỉ lớn lên, không co lại. Khi Thrust xin nhiều hơn vùng hiện có, scratch cấp phát vùng mới lớn hơn (hoặc một block riêng nếu vùng cũ còn đang dùng), không ghi tràn.
+3. **Panorama** vẫn cấp phát riêng sau P5, vì kích thước canvas chỉ biết khi `Status` về host; giữ kiểm tra `cudaMemGetInfo`.
+4. **Đo trung thực.** Arena được cấp phát bên trong vùng E2E của từng lần chạy, đúng chỗ V1–V5 gọi `cudaMalloc`, và giải phóng khi hàm trả về. Không giữ bộ nhớ qua các lượt `--runs` và không dồn cấp phát vào warm-up.
+
+Vì không đổi phép tính, output V6 phải **giống hệt V5 từng byte**: cell kiểm chứng so với V0 như mọi bản và thêm cột so với V5 (pixel panorama, H, counts và toàn bộ trace).
+""")
+code("v6", '# @title Đo và kiểm chứng V6\nreport.run("v6", lambda: report.version(6))')
+md("""
+**Kết quả và phân tích.** Kỳ vọng `overhead_ms` giảm vì số `cudaMalloc` trước H2D chỉ còn một; P2 giảm vì sort không còn `cudaMalloc`/`cudaFree` đồng bộ; thời gian kernel thuần (Nsight) không đổi. Một `cudaMalloc` lớn vẫn tốn thời gian ánh xạ trang, nên mức giảm phụ thuộc driver và kích thước ảnh, và có thể nhỏ ở 720p. Cell profiling cho số lần gọi `cudaMalloc`/`cudaFree` của V6 để so với bảng V5 ở trên. Nhận xét dựa trên bảng thực tế.
+""")
+code("analysis_v6", '# @title Tác động của gom cấp phát\nreport.run("analysis_v6", lambda: report.optimization_analysis(6))')
 code("profiler", '# @title Profiling và lệnh tái lập\nreport.run("profiler", report.profiler)')
 md("""
 ## 7. So sánh cuối cùng
 
-Bảng ghi từng cặp/kích thước, speedup E2E so V0 và bản trước. Chart tổng hợp dùng **cùng tập cấu hình thành công ở cả V0–V5** và lấy tỷ số của thời gian trung bình; không âm thầm bỏ failure khỏi bảng chi tiết. Các ô thiếu được giữ là thiếu. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
+Bảng ghi từng cặp/kích thước, speedup E2E so V0 và bản trước. Chart tổng hợp dùng **cùng tập cấu hình thành công ở cả V0–V6** và lấy tỷ số của thời gian trung bình; không âm thầm bỏ failure khỏi bảng chi tiết. Các ô thiếu được giữ là thiếu. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
 
-Cell Nsight (ở cuối mục 6) báo tổng duration CUDA thuần cho từng kernel, transfer và CUDA API, trên cùng cặp chuẩn ở V1–V5. Báo cáo E2E dùng các lượt đo riêng không bật profiler. Nếu thiếu trace, gói xuất được đánh dấu là bản phát triển.
+Cell Nsight (ở cuối mục 6) báo tổng duration CUDA thuần cho từng kernel, transfer và CUDA API, trên cùng cặp chuẩn ở V1–V6. Báo cáo E2E dùng các lượt đo riêng không bật profiler. Nếu thiếu trace, gói xuất được đánh dấu là bản phát triển.
 """)
 code("results", '# @title Bảng speedup, charts và breakdown\nreport.run("results", report.results)')
 md("""
@@ -217,9 +238,9 @@ md("""
 
 **Bài học.** (1) Mỗi tối ưu chỉ đáng giá theo tỷ trọng của stage nó nhắm tới: V3 tăng tốc phần chấm inlier nhưng P5 vốn nhỏ, nên E2E gần như không đổi; V4 và V5 nhắm đúng hai kernel lớn nhất trong trace nên E2E giảm rõ. (2) Trên GPU phổ thông, FP64 là cái bẫy: chỉ đổi sang FP32 hoặc số nguyên chính xác đã cho lợi lớn hơn mọi thay đổi mapping thread. (3) Kiểm tra chặt với V0 (hash, keypoint, matches, H, MAE) giúp tối ưu mạnh tay mà vẫn chứng minh được tính đúng.
 
-**Hạn chế.** Hai cảnh tự chụp được cắt từ panorama điện thoại nên gần như tịnh tiến, không có parallax/lệch sáng thực tế; site 3 dùng CMU. Ảnh gốc nhỏ hơn 4K nên mức lớn là ảnh phóng. Sau V5, phần lớn E2E không còn nằm trong kernel mà ở cấp phát `cudaMalloc`/`cudaFree` (kể cả bộ nhớ tạm của Thrust), sort và transfer pageable. Feather không xử lý ghosting do vật chuyển động.
+**Hạn chế.** Hai cảnh tự chụp được cắt từ panorama điện thoại nên gần như tịnh tiến, không có parallax/lệch sáng thực tế; site 3 dùng CMU. Ảnh gốc nhỏ hơn 4K nên mức lớn là ảnh phóng. Sau V5, phần lớn E2E không còn nằm trong kernel mà ở cấp phát `cudaMalloc`/`cudaFree` (kể cả bộ nhớ tạm của Thrust), sort và transfer pageable; V6 chỉ gom cấp phát trong một lần ghép, panorama vẫn cấp phát riêng. Feather không xử lý ghosting do vật chuyển động.
 
-**Hướng tiếp theo.** Tái sử dụng workspace và caching allocator cho Thrust, pinned memory cho output, CUDA streams xử lý hai ảnh song song ở P1–P3, shared-memory tiling cho blur/FAST, và DLT/Jacobi theo warp. Về chất lượng: multi-band blending, bù phơi sáng và chiếu trụ cho panorama rộng.
+**Hướng tiếp theo.** Giữ workspace qua nhiều lần ghép (chuỗi ảnh/video), pinned memory cho output, CUDA streams xử lý hai ảnh song song ở P1–P3, shared-memory tiling cho blur/FAST, và DLT/Jacobi theo warp. Về chất lượng: multi-band blending, bù phơi sáng và chiếu trụ cho panorama rộng.
 
 ## 10. Tài liệu tham khảo và công cụ AI
 
@@ -236,7 +257,7 @@ md("""
 - [NVIDIA Nsight Systems](https://docs.nvidia.com/nsight-systems/): trace kernel/API dùng làm bằng chứng bottleneck.
 - [Repo nền tảng nhóm](https://github.com/TruongQuangPhat/cuda-image-stitching): baseline CPU và notebook Midterm. Bản Final hiện tại có thể chưa được push lên remote; source Final đi kèm trong `Group09_Final_Source.zip`.
 
-**Khai báo AI.** Nhóm sử dụng OpenAI Codex và Anthropic Claude (Claude Code) để hỗ trợ đọc yêu cầu, phát triển mã C++/CUDA (gồm V4/V5) và helper, cắt ảnh dataset, thiết kế phép kiểm tra, debugging, soạn notebook và slide LaTeX. Nhóm cần kiểm chứng kết quả, chỉnh sửa theo hiểu biết của mình và giải thích được code trong bảo vệ. Không có số đo GPU hoặc ảnh panorama giả được điền trước trong notebook này; mọi bảng/ảnh được tạo khi chạy.
+**Khai báo AI.** Nhóm sử dụng OpenAI Codex và Anthropic Claude (Claude Code) để hỗ trợ đọc yêu cầu, phát triển mã C++/CUDA (gồm V4–V6) và helper, cắt ảnh dataset, thiết kế phép kiểm tra, debugging, soạn notebook và slide LaTeX. Nhóm cần kiểm chứng kết quả, chỉnh sửa theo hiểu biết của mình và giải thích được code trong bảo vệ. Không có số đo GPU hoặc ảnh panorama giả được điền trước trong notebook này; mọi bảng/ảnh được tạo khi chạy.
 """)
 code("export", '# @title Kiểm tra và lưu báo cáo\nreport.run("export", report.finish)')
 
