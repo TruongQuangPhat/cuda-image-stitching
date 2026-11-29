@@ -1,0 +1,15 @@
+V3: 6142x2161, 706/713 inliers, E2E mean 138.283 ms, min 132.945 ms; {"gpu":"Tesla T4","memory_bytes":15637086208,"runtime":13000,"driver":13000}
+Collecting data...
+Generating '/tmp/nsys-report-5296.qdstrm'
+
+[1/1] [0%                          ] v3.nsys-rep
+[1/1] [0%                          ] v3.nsys-rep
+[1/1] [8%                          ] v3.nsys-rep
+[1/1] [9%                          ] v3.nsys-rep
+[1/1] [10%                         ] v3.nsys-rep
+[1/1] [=17%                        ] v3.nsys-rep
+[1/1] [===================79%      ] v3.nsys-rep
+[1/1] [========================100%] v3.nsys-rep
+[1/1] [========================100%] v3.nsys-rep
+Generated:
+	/content/cuda-image-stitching-final/output/final/profiling/v3.nsys-rep

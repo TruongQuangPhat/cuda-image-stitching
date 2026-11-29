@@ -1,0 +1,53 @@
+{
+  "schema": "stitch-measurement-v2",
+  "session": "39748230-0af2-42a6-b831-c3ad8bf96aaf",
+  "version": 5,
+  "runs": 5,
+  "threshold_px": 4.8,
+  "gpu": "Tesla T4",
+  "inputs": [
+    {
+      "path": "dataset/final/building_standard/small/a.ppm",
+      "sha256": "bff0ae4c7d5be2e3b4957ee88145f9de9a441a7bb1733b8f50ffd092238766ce"
+    },
+    {
+      "path": "dataset/final/building_standard/small/b.ppm",
+      "sha256": "c727d466a9d22d5c2044048e8db081da3463737d18ed74bd3184019ad55c37a2"
+    }
+  ],
+  "source_sha256": {
+    "src/blending.cpp": "75d4289fb81ae611260672bff4348f04b8cba38bc807aff3c1adb16f15a22102",
+    "src/blending.h": "b6d3ba83f5e91a32142b457cbac859a5a1d6335c9720ed39bc301996b1c29152",
+    "src/check_final.py": "fd6030b93ce7607d1b8d56da740938320f05c398a8b1467e11e5bc93a7f66243",
+    "src/check_primitives.cpp": "940b698d4b6a3b2ec904d051d430d51b084b032e79242763237c55462c52348e",
+    "src/common.h": "741b4b7798e96258dfe8fdf5f7d8a42efcc814bdc96b98f6538c2c46423317ca",
+    "src/cuda_stitching.cu": "629d682e99d1cd0f28ff29aa9c410890520fbd0bb6e76ed7283b5329a8aff288",
+    "src/cuda_utils.cuh": "45c2837fbb294c8f6d9caeb34237cd52430d6faba4cd8cf4c09c2f5b24d121f1",
+    "src/final_setup.py": "0b78156e75f2f448e52d86c92b3e9c4e00ca94a7ee40218a31593d0125c2bb50",
+    "src/final_support.py": "8c97f77dc65e4a602a3e7b2c020fcfef1d123aa72b03cabb45b99c73a34e421f",
+    "src/geometry.h": "5d11f8c9b84aa901900df0f9da7646a12c8a708f7a45df35978441a580928ad5",
+    "src/homography.cpp": "6bd6a565ec15d02fef0a2413f809d59110d9a5f805111f8d999ee711d2a520ef",
+    "src/homography.h": "8a351e6dc867d5f83c47b7ee367c4ce6e8fca67129972ee89ba6b4e825025b55",
+    "src/main.cu": "3d117f0a35a5bda6bd891d2022de98daa872dafb4e1a70c647cea108f336d901",
+    "src/make_final_notebook.py": "cf8059737826a5ffb7ac5cf25dbb7d37774a8f10ed7ac395a8ac82c13bb48fab",
+    "src/matching.cpp": "30d5b9a60f69db4761d389950d25b17f033be5fefd86aa40c6ee24af12f8ba56",
+    "src/matching.h": "2ef238c56910647ebc04a27b440c43ffe155bf5cf72c09707cebb736dcc5785f",
+    "src/notebook_setup.py": "6cd8254eedaac0d82550c0918b60a7696e6e3adb51898cf62fd8e2be43800041",
+    "src/notebook_support.py": "e4827c670d577f6203de2bb59acc96eea97733ab2f611f15db370bde82f4ec9d",
+    "src/orb.cpp": "3ef25fce903bb34c525bafe17f12f0fee54fd4ce0ab5bc6bbfe796cb29a5400a",
+    "src/orb.h": "3719531ab9f6cc06ac15d2327d468f44260f9b70122cde73a8fd65429cf291e3",
+    "src/pipeline.cpp": "d1c551eaedc7af9c0c188e6b6dbfb3b83b57b93ff069defa86aaa700a3a54e8e",
+    "src/pipeline.h": "2935f9c4a30bbdd99852f0d6ce540a12a146218b0c10b9a7bbffb9fc8f8cf7e5",
+    "src/stb_impl.cpp": "8801901bfb194ef1ae383b94107361bcd350300878287008e30dcb6755da0e6e",
+    "src/v0_stitching.cpp": "9c4d69d29be58e7f3edf7b51dd706521b77cbe67aea5c43b3cf69a8f2bca5f54",
+    "src/versions.h": "27763cec21c21c28ad6ac22a4661c1a2e143344255ccb4642f5ba4fca39b98e8",
+    "src/warping.cpp": "6516e9e7a04fabf91b927af1e40857d4655bcd1a24473195bda1d59b0d1c55fe",
+    "src/warping.h": "c25dad543e8fc0d933b4b1064a6ae18b62b6245c2e79480c2fb51812053c2806"
+  },
+  "binary_sha256": "9cb15fc78b41c23763e0776592be062c7bc073ca031182ef90a6be95bb513fc8",
+  "output_sha256": {
+    "metrics.json": "548adee54a21dc2070f53c9629793ffde9066c0dd4dd1769128c5d3df63e9578",
+    "panorama.png": "fb9d887673f8b6741b9aeb6b44c3a4874468071ec4d60f34f4ffba040a35a391",
+    "trace.json": "d07163dc3c7b2c7b521be1b9d9c6c02abcee28968dabd7439de7dff3ec5a0632"
+  }
+}

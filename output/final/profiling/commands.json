@@ -1,0 +1,122 @@
+{
+  "session": "39748230-0af2-42a6-b831-c3ad8bf96aaf",
+  "pair_id": "river_standard",
+  "resolution": "large",
+  "profiles": [
+    {
+      "version": 1,
+      "command": [
+        "nsys",
+        "profile",
+        "--force-overwrite=true",
+        "--trace=cuda,nvtx,osrt",
+        "--output",
+        "output/final/profiling/v1",
+        "./build/stitch",
+        "dataset/final/river_standard/large/a.ppm",
+        "dataset/final/river_standard/large/b.ppm",
+        "output/final/profiling/v1.ppm",
+        "--version",
+        "1",
+        "--runs",
+        "5",
+        "--threshold",
+        "14.4"
+      ],
+      "success": true,
+      "stats_sha256": "a73b0f34e248d05fe4a29c359ced3a11bfe89c70d778a158f047e9c69f80d8b9"
+    },
+    {
+      "version": 2,
+      "command": [
+        "nsys",
+        "profile",
+        "--force-overwrite=true",
+        "--trace=cuda,nvtx,osrt",
+        "--output",
+        "output/final/profiling/v2",
+        "./build/stitch",
+        "dataset/final/river_standard/large/a.ppm",
+        "dataset/final/river_standard/large/b.ppm",
+        "output/final/profiling/v2.ppm",
+        "--version",
+        "2",
+        "--runs",
+        "5",
+        "--threshold",
+        "14.4"
+      ],
+      "success": true,
+      "stats_sha256": "e09791bba6730b9d47e5bb4ead32c4c435aa3a54b78d50ccab98d92986500df2"
+    },
+    {
+      "version": 3,
+      "command": [
+        "nsys",
+        "profile",
+        "--force-overwrite=true",
+        "--trace=cuda,nvtx,osrt",
+        "--output",
+        "output/final/profiling/v3",
+        "./build/stitch",
+        "dataset/final/river_standard/large/a.ppm",
+        "dataset/final/river_standard/large/b.ppm",
+        "output/final/profiling/v3.ppm",
+        "--version",
+        "3",
+        "--runs",
+        "5",
+        "--threshold",
+        "14.4"
+      ],
+      "success": true,
+      "stats_sha256": "8c561d2e59e075e78afc236f6ac5a002c1ce774e59c473f9bf99496d0011454b"
+    },
+    {
+      "version": 4,
+      "command": [
+        "nsys",
+        "profile",
+        "--force-overwrite=true",
+        "--trace=cuda,nvtx,osrt",
+        "--output",
+        "output/final/profiling/v4",
+        "./build/stitch",
+        "dataset/final/river_standard/large/a.ppm",
+        "dataset/final/river_standard/large/b.ppm",
+        "output/final/profiling/v4.ppm",
+        "--version",
+        "4",
+        "--runs",
+        "5",
+        "--threshold",
+        "14.4"
+      ],
+      "success": true,
+      "stats_sha256": "9b69555c10035fd7607a3816d9c2203abad8fa8ff281eafc400afb0e840961df"
+    },
+    {
+      "version": 5,
+      "command": [
+        "nsys",
+        "profile",
+        "--force-overwrite=true",
+        "--trace=cuda,nvtx,osrt",
+        "--output",
+        "output/final/profiling/v5",
+        "./build/stitch",
+        "dataset/final/river_standard/large/a.ppm",
+        "dataset/final/river_standard/large/b.ppm",
+        "output/final/profiling/v5.ppm",
+        "--version",
+        "5",
+        "--runs",
+        "5",
+        "--threshold",
+        "14.4"
+      ],
+      "success": true,
+      "stats_sha256": "3674f322f6057edae7a3b6244fa1f37bec840856d1936d62005a08e2eaca22bf"
+    }
+  ]
+}

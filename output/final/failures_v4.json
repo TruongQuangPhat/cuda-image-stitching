@@ -1,0 +1,8 @@
+[
+  {
+    "pair_id": "river_sky_challenging",
+    "resolution": "small",
+    "version": 4,
+    "reason": "stitch failed: GPU: RANSAC found fewer than four inliers\n"
+  }
+]
