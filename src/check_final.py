@@ -1,4 +1,4 @@
-"""Small integration check: four known transforms, CPU/GPU agreement, CLI/failure paths.
+"""Small integration check: known transforms, CPU/GPU agreement for V0-V6, CLI/failure paths.
 
 Run after building: python src/check_final.py [--cpu-only]. Results are local
 verification, not the same-session Colab benchmark required for the final report.
@@ -46,13 +46,18 @@ print("PASS: grayscale, blur, pixel centers, descriptors, mutual matching, canva
 versions = [0] if "--cpu-only" in sys.argv else sorted(report.VERSIONS)
 if versions != [0]:
     report.correctness()
-    # V6 only changes device allocation: every synthetic case must reproduce V5 exactly.
-    cases = sorted((folder / "correctness").glob("*/v6/metrics.json"))
-    assert cases, "Không có output V6 trong correctness"
-    for metrics in cases:
-        result = report.identical(metrics.parent.parent / "v5", metrics.parent)
-        assert result["identical"], f"V6 khác V5 ở {metrics.parent}: {result}"
-    print(f"PASS: V6 giống hệt V5 (pixel panorama, H, counts, trace) trên {len(cases)} case synthetic")
+    # Versions that only change device allocation must reproduce the previous version exactly.
+    for version, reference in report.IDENTICAL_TO.items():
+        cases = sorted((folder / "correctness").glob(f"*/v{version}/metrics.json"))
+        assert cases, f"Không có output V{version} trong correctness"
+        for metrics in cases:
+            result = report.identical(metrics.parent.parent / f"v{reference}", metrics.parent)
+            assert result["identical"], f"V{version} khác V{reference} ở {metrics.parent}: {result}"
+        print(f"PASS: V{version} giống hệt V{reference} (pixel panorama, H, counts, trace) trên {len(cases)} case synthetic")
+    # Every GPU version selects the same RANSAC hypothesis as V0 (also part of each correctness row).
+    rows = report.pd.read_csv(folder / "correctness.csv")
+    assert rows.model_equal.all(), "Có version chọn hypothesis RANSAC khác V0"
+    print(f"PASS: V1–V{max(report.VERSIONS)} chọn cùng hypothesis RANSAC và cùng số inlier với V0 trên {len(rows)} dòng correctness")
 image = folder / "flat.ppm"
 Image.new("RGB", (64, 64), (0, 0, 0)).save(image)
 checks = []

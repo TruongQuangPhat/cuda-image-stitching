@@ -1,6 +1,7 @@
-// V1: straightforward GPU stages. V2 compacts corners before sorting; V3 adds warp RANSAC scoring;
-// V4 renders the panorama in FP32 instead of FP64; V5 accumulates Harris sums in exact int32;
-// V6 takes every fixed-size device buffer from one arena and feeds Thrust a grow-only scratch allocator.
+// V1: straightforward GPU stages. Each later version keeps every earlier optimization and adds one idea:
+// V2 compacts corners before sorting; V3 accumulates Harris sums in exact int32; V4 renders the panorama
+// in FP32 instead of FP64; V5 takes every fixed-size device buffer from one arena and feeds Thrust a
+// grow-only scratch allocator; V6 runs P5 cooperatively (warp scoring, block selection and refinement).
 // Algorithms match orb.cpp / matching.cpp and the shared geometry.h reference.
 #include "pipeline.h"
 #include "geometry.h"
@@ -23,7 +24,7 @@ using namespace geometry;
 void check(cudaError_t status) {
     if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
 }
-// V6: one cudaMalloc for all workspace buffers whose size is known before H2D, carved with a bump pointer.
+// V5: one cudaMalloc for all workspace buffers whose size is known before H2D, carved with a bump pointer.
 // 256 B is cudaMalloc's own alignment, so every sub-buffer starts exactly as aligned as a separate allocation.
 class Arena {
 public:
@@ -47,7 +48,7 @@ private:
 template<class T> void planBytes(std::size_t& total, std::size_t count) { total += Arena::aligned(count*sizeof(T)); }
 template<class T> struct Buffer {
     T* p = nullptr;
-    bool owned = true; // false: the memory belongs to an Arena (V6), which frees it once.
+    bool owned = true; // false: the memory belongs to an Arena (V5+), which frees it once.
     explicit Buffer(std::size_t count, Arena* arena = nullptr): owned(arena == nullptr) {
         if (arena) p = static_cast<T*>(arena->take(count*sizeof(T)));
         else check(cudaMalloc(reinterpret_cast<void**>(&p),count*sizeof(T)));
@@ -76,7 +77,7 @@ struct Level {
     Level(int w, int h, float s, Arena* arena): width(w), height(h), scale(s), pixels(static_cast<std::size_t>(w)*h,arena) {}
 };
 struct LevelShape { int width, height; float scale; };
-// Octave sizes, shared by the allocation and by the V6 arena plan.
+// Octave sizes, shared by the allocation and by the V5 arena plan.
 std::vector<LevelShape> pyramidShape(int w, int h) {
     std::vector<LevelShape> shape{{w,h,1}};
     for (int i = 1; i < 8; ++i) {
@@ -93,7 +94,7 @@ struct DeviceImage {
     std::vector<std::unique_ptr<Level>> levels;
     Buffer<Feature> candidates, features;
     Buffer<Descriptor> descriptors;
-    // arena == nullptr (V1-V5): every buffer is its own cudaMalloc, as before.
+    // arena == nullptr (V1-V4): every buffer is its own cudaMalloc, as before.
     DeviceImage(int w, int h, Arena* arena): width(w), height(h), rgb(static_cast<std::size_t>(w)*h*3,arena),
         candidates(8*kFeatures,arena), features(kFeatures,arena), descriptors(kFeatures,arena) {
         for (const auto& level : pyramidShape(w,h))
@@ -107,7 +108,7 @@ struct DeviceImage {
         return total;
     }
 };
-// V6: Thrust temporaries from a region that only grows, instead of cudaMalloc/cudaFree inside every sort.
+// V5: Thrust temporaries from a region that only grows, instead of cudaMalloc/cudaFree inside every sort.
 // Thrust calls deallocate before the next sort starts, so with no live block the region is reused from offset 0.
 // All sorts and kernels run on the default stream, so reuse is ordered after the previous sort's kernels.
 class ThrustScratch {
@@ -159,7 +160,7 @@ struct ThrustAllocator {
     char* allocate(std::ptrdiff_t bytes) { return scratch->allocate(static_cast<std::size_t>(bytes)); }
     void deallocate(char* p, std::size_t) { scratch->deallocate(p); }
 };
-// scratch == nullptr (V1-V5): thrust::device, Thrust allocates its own temporaries.
+// scratch == nullptr (V1-V4): thrust::device, Thrust allocates its own temporaries.
 template<class T, class Order> void sortRange(ThrustScratch* scratch, T* first, T* last, Order order) {
     if (scratch) {
         ThrustAllocator allocator{scratch};
@@ -233,7 +234,7 @@ __global__ void harrisNms(const unsigned char* image, const unsigned char* score
     }
     const int weight[7] = {1,6,15,20,15,6,1};
     if (integer_sums) {
-        // V5: sum(W*Dx^2) <= 4096*255^2 fits int32 exactly; scale once instead of 49 FP64 steps.
+        // V3: sum(W*Dx^2) <= 4096*255^2 fits int32 exactly; scale once instead of 49 FP64 steps.
         int sxx = 0, syy = 0, sxy = 0;
         for (int dy = -3; dy <= 3; ++dy) for (int dx = -3; dx <= 3; ++dx) {
             const int p = (y+dy)*width+x+dx, w = weight[dx+3]*weight[dy+3];
@@ -365,6 +366,7 @@ __global__ void hypotheses(const PointPair* points, const Status* status, Model*
     if (!separate_scoring) score(model,points,status->nm,threshold);
     models[i] = model;
 }
+// V6 (step 1 of cooperative P5): one warp per hypothesis, lanes stride over correspondences, shuffle reduction.
 __global__ void scoreWarps(const PointPair* points, const Status* status, Model* models, double threshold) {
     const int lane = threadIdx.x&31, i = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     if (i >= kIterations || models[i].count < 0) return;
@@ -386,6 +388,114 @@ __global__ void selectModel(Model* models, PointPair* points, Status* status, in
     for (int i = 0; i < kIterations; ++i) if (better(models[i],best)) best = models[i];
     status->canvas = finalizeRefinement(best,points,status->nm,threshold,inliers,aw,ah,bw,bh);
     status->model = best;
+}
+// V6: P5 selection and refinement by one block of kP5Threads instead of one thread (selectModel).
+// Same steps and formulas as finalizeRefinement() in geometry.h; only the sums are block reductions.
+constexpr int kP5Threads = 256;
+// Fixed pairing order (thread t adds t+s, s = 128..1): the same additions in the same order on every run.
+template<class T, class Op> __device__ T blockReduce(T value, T* scratch, Op op) {
+    const int t = threadIdx.x;
+    scratch[t] = value;
+    __syncthreads();
+    for (int s = kP5Threads/2; s > 0; s /= 2) {
+        if (t < s) scratch[t] = op(scratch[t],scratch[t+s]);
+        __syncthreads();
+    }
+    const T total = scratch[0];
+    __syncthreads();
+    return total;
+}
+struct Add { template<class T> __device__ T operator()(T a, T b) const { return a+b; } };
+struct AddError { __device__ double operator()(double a, double b) const { return accumulateError(a,b); } };
+__global__ void selectRefineBlock(const Model* models, const PointPair* points, Status* status, int* inliers,
+                                  double threshold, int aw, int ah, int bw, int bh) {
+    __shared__ double sum_d[kP5Threads];
+    __shared__ int sum_i[kP5Threads], pick[kP5Threads], warp_total[kP5Threads/32];
+    __shared__ double upper[kDltTerms], refit[9];
+    __shared__ bool solved;
+    const int t = threadIdx.x, lane = t&31, warp = t/32, n = status->nm;
+    if (!t) solved = false;
+    // 1. Best hypothesis: each thread scans models t, t+256, ...; then a tree keeps the better() winner.
+    //    better() is a strict total order (ties fall to the smaller iteration), so the result equals the serial loop.
+    int mine = -1;
+    for (int i = t; i < kIterations; i += kP5Threads)
+        if (mine < 0 ? better(models[i],Model{}) : better(models[i],models[mine])) mine = i;
+    pick[t] = mine;
+    __syncthreads();
+    for (int s = kP5Threads/2; s > 0; s /= 2) {
+        if (t < s) {
+            const int other = pick[t+s];
+            if (other >= 0 && (pick[t] < 0 || better(models[other],models[pick[t]]))) pick[t] = other;
+        }
+        __syncthreads();
+    }
+    const Model best = pick[0] < 0 ? Model{} : models[pick[0]];
+    if (best.count < 4) { // Uniform branch: every thread holds the same best.
+        if (!t) { status->canvas = Canvas{}; status->model = best; }
+        return;
+    }
+    // 2. Inliers of the best model in ascending index order, as refine(): one ballot per warp,
+    //    warp counts give each warp its offset, the lane prefix places each inlier.
+    int count = 0;
+    for (int start = 0; start < n; start += kP5Threads) {
+        const int i = start+t;
+        const bool inlier = i < n && isInlier(error(best.h,points[i]),threshold);
+        const unsigned ballot = __ballot_sync(0xffffffffu,inlier);
+        if (!lane) warp_total[warp] = __popc(ballot);
+        __syncthreads();
+        int offset = count;
+        for (int w = 0; w < warp; ++w) offset += warp_total[w];
+        if (inlier) inliers[offset+__popc(ballot&((1u<<lane)-1u))] = i;
+        for (int w = 0; w < kP5Threads/32; ++w) count += warp_total[w];
+        __syncthreads();
+    }
+    // 3. Refit on the inliers: normalization statistics and A^T A as per-thread partial sums, then trees.
+    if (count >= 4) {
+        double part[4] = {0,0,0,0}, sum[4];
+        for (int k = t; k < count; k += kP5Threads) addCentroid(part,points[inliers[k]]);
+        for (int c = 0; c < 4; ++c) sum[c] = blockReduce(part[c],sum_d,Add{});
+        Normalization norm;
+        centroid(sum,count,norm.mean);
+        double spread_part[2] = {0,0}, spread[2];
+        for (int k = t; k < count; k += kP5Threads) addSpread(spread_part,points[inliers[k]],norm.mean);
+        for (int c = 0; c < 2; ++c) spread[c] = blockReduce(spread_part[c],sum_d,Add{});
+        if (scales(spread,count,norm)) { // Same reduced values on every thread: uniform branch.
+            double partial[kDltTerms] = {};
+            for (int k = t; k < count; k += kP5Threads) accumulateDlt(partial,points[inliers[k]],norm);
+            for (int e = 0; e < kDltTerms; ++e) {
+                const double total = blockReduce(partial[e],sum_d,Add{});
+                if (!t) upper[e] = total;
+            }
+            // 4. Jacobi on the 9x9 matrix, residual check and denormalization: small, so thread 0.
+            if (!t) {
+                Matrix h;
+                solved = solveDlt(upper,norm,h);
+                for (int i = 0; i < 9; ++i) refit[i] = h.v[i];
+            }
+        }
+    }
+    __syncthreads();
+    // 5. Score the refitted model as score(): exact inlier count, errors summed with accumulateError.
+    Model candidate; candidate.iteration = best.iteration;
+    if (solved) {
+        for (int i = 0; i < 9; ++i) candidate.h.v[i] = refit[i];
+        int inside = 0; double total = 0;
+        for (int i = t; i < n; i += kP5Threads) {
+            const double e = error(candidate.h,points[i]);
+            if (isInlier(e,threshold)) { ++inside; total = accumulateError(total,e); }
+        }
+        candidate.count = blockReduce(inside,sum_i,Add{});
+        candidate.error = blockReduce(total,sum_d,AddError{});
+    }
+    // 6. Acceptance rule of refine() and canvas fallback of finalizeRefinement().
+    if (!t) {
+        Model refined = best;
+        if (solved && candidate.count >= 4 && (candidate.count > best.count ||
+            (candidate.count == best.count && candidate.error <= best.error+1e-4*best.count))) refined = candidate;
+        const Canvas original = canvas(best.h,aw,ah,bw,bh), next = canvas(refined.h,aw,ah,bw,bh);
+        status->canvas = next.valid() ? next : original;
+        status->model = next.valid() ? refined : best;
+    }
 }
 __global__ void render(const unsigned char* a, int aw, int ah, const unsigned char* b, int bw, int bh,
                        const Status* status, unsigned char* output) {
@@ -455,7 +565,7 @@ void detection(DeviceImage& image, unsigned char* temporary, unsigned char* scor
             resize<<<(n+255)/256,256>>>(temporary,prev.width,prev.height,level.pixels.p,level.width,level.height);
         }
         fast<<<(n+255)/256,256>>>(level.pixels.p,scores,level.width,level.height);
-        harrisNms<<<(n+255)/256,256>>>(level.pixels.p,scores,response,level.width,level.height,version >= 5);
+        harrisNms<<<(n+255)/256,256>>>(level.pixels.p,scores,response,level.width,level.height,version >= 3);
         int candidate_count = n;
         if (version >= 2) {
             check(cudaMemsetAsync(kept,0,sizeof(int)));
@@ -519,11 +629,11 @@ std::string cudaEnvironment() {
 PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage& b, const PipelineConfig& config) {
     const auto begin = std::chrono::steady_clock::now();
     const auto max_pixels = std::max(static_cast<std::size_t>(a.width)*a.height,static_cast<std::size_t>(b.width)*b.height);
-    // V6: the arena is created here, inside the E2E interval of this call, exactly where V1-V5 call cudaMalloc.
+    // V5: the arena is created here, inside the E2E interval of this call, exactly where V1-V4 call cudaMalloc.
     // It is freed when this call returns: nothing is kept across --runs iterations or carried over from the warm-up.
     std::unique_ptr<Arena> arena;
     std::size_t thrust_bytes = 0;
-    if (config.version >= 6) {
+    if (config.version >= 5) {
         // Largest sort is <= max_pixels int indices or the 8-octave candidate list; merge sort needs about one
         // key buffer of that size plus small partition arrays. ThrustScratch still grows if Thrust asks for more.
         thrust_bytes = Arena::aligned(std::max(max_pixels*sizeof(int),8*kFeatures*sizeof(Feature)))+(std::size_t{1}<<20);
@@ -536,7 +646,7 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
         planBytes<PointPair>(total,kFeatures); planBytes<Model>(total,kIterations); planBytes<Status>(total,1);
         arena = std::make_unique<Arena>(total);
     }
-    Arena* pool = arena.get(); // nullptr for V1-V5
+    Arena* pool = arena.get(); // nullptr for V1-V4
     DeviceImage da(a.width,a.height,pool), db(b.width,b.height,pool);
     Buffer<unsigned char> temporary(max_pixels,pool), scores(max_pixels,pool);
     Buffer<float> response(max_pixels,pool); Buffer<int> indices(max_pixels,pool), pattern(1024,pool), inliers(kFeatures,pool),
@@ -573,9 +683,12 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
         gather<<<1,1>>>(matches.p,compact.p,points.p,da.features.p,db.features.p,reverse.p,status.p);
     });
     out.stage_ms[4] = timer.measure([&] {
-        hypotheses<<<(kIterations+31)/32,32>>>(points.p,status.p,models.p,config.threshold,config.version >= 3);
-        if (config.version >= 3) scoreWarps<<<(kIterations*32+127)/128,128>>>(points.p,status.p,models.p,config.threshold);
-        selectModel<<<1,1>>>(models.p,points.p,status.p,inliers.p,config.threshold,a.width,a.height,b.width,b.height);
+        // V6: hypotheses only fit H; one warp scores each hypothesis; one block selects and refines.
+        hypotheses<<<(kIterations+31)/32,32>>>(points.p,status.p,models.p,config.threshold,config.version >= 6);
+        if (config.version >= 6) {
+            scoreWarps<<<(kIterations*32+127)/128,128>>>(points.p,status.p,models.p,config.threshold);
+            selectRefineBlock<<<1,kP5Threads>>>(models.p,points.p,status.p,inliers.p,config.threshold,a.width,a.height,b.width,b.height);
+        } else selectModel<<<1,1>>>(models.p,points.p,status.p,inliers.p,config.threshold,a.width,a.height,b.width,b.height);
     });
     out.d2h_ms = control_ms+timer.measure([&] { check(cudaMemcpyAsync(&host,status.p,sizeof(host),cudaMemcpyDeviceToHost)); });
     if (!host.canvas.valid()) throw std::runtime_error("GPU: "+canvasError(host.canvas));
@@ -600,7 +713,7 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
     for (double time : out.stage_ms) out.kernel_ms += time;
     std::copy(host.model.h.v,host.model.h.v+9,out.H.begin());
     out.keypoints_a = host.na; out.keypoints_b = host.nb; out.matches = host.nm;
-    out.inliers = host.model.count; out.reprojection_px = host.model.error/host.model.count;
+    out.inliers = host.model.count; out.ransac_iteration = host.model.iteration; out.reprojection_px = host.model.error/host.model.count;
     // Diagnostic copies are deliberately after the timed pipeline.
     if (config.trace) {
         out.grayscale_hash_a = readGrayscaleHash(da,temporary.p); out.grayscale_hash_b = readGrayscaleHash(db,temporary.p);

@@ -110,35 +110,44 @@ STITCH_HD inline bool jacobi(double* a, double* values, double* vectors) {
     return false;
 }
 
-// Optional indices select a sample/inlier subset without allocating device vectors.
-STITCH_HD inline bool dlt(const PointPair* points, int count, const int* indices, Matrix& h) {
-    if (count < 4) return false;
-    double ax = 0, ay = 0, bx = 0, by = 0;
-    for (int i = 0; i < count; ++i) {
-        const auto p = points[indices ? indices[i] : i];
-        ax += p.ax; ay += p.ay; bx += p.bx; by += p.by;
-    }
-    ax /= count; ay /= count; bx /= count; by /= count;
-    double da = 0, db = 0;
-    for (int i = 0; i < count; ++i) {
-        const auto p = points[indices ? indices[i] : i];
-        da += hypot(p.ax-ax, p.ay-ay); db += hypot(p.bx-bx, p.by-by);
-    }
-    da /= count; db /= count;
+// DLT in three steps so the serial path (V0-V5) and the cooperative GPU block (V6) share every formula:
+// 1. normalize: centroid of each image, then mean distance to it (Hartley scaling to sqrt(2));
+// 2. accumulate: upper triangle of the symmetric 9x9 matrix A^T A, two rows of A per correspondence;
+// 3. solve: Jacobi eigenvector of the smallest eigenvalue, residual check, undo the normalization.
+// The serial dlt() below adds in exactly the same order as before the split.
+struct Normalization { double mean[4]; double sa, sb; };
+constexpr int kDltTerms = 45;
+STITCH_HD inline PointPair pointAt(const PointPair* points, const int* indices, int i) {
+    return points[indices ? indices[i] : i];
+}
+STITCH_HD inline void addCentroid(double* sum, const PointPair& p) {
+    sum[0] += p.ax; sum[1] += p.ay; sum[2] += p.bx; sum[3] += p.by;
+}
+STITCH_HD inline void centroid(const double* sum, int count, double* mean) {
+    for (int i = 0; i < 4; ++i) mean[i] = sum[i]/count;
+}
+STITCH_HD inline void addSpread(double* sum, const PointPair& p, const double* mean) {
+    sum[0] += hypot(p.ax-mean[0], p.ay-mean[1]); sum[1] += hypot(p.bx-mean[2], p.by-mean[3]);
+}
+STITCH_HD inline bool scales(const double* spread, int count, Normalization& n) {
+    const double da = spread[0]/count, db = spread[1]/count;
     if (!finite(da) || !finite(db) || da < 1e-9 || db < 1e-9) return false;
-    const double sa = sqrt(2.0)/da, sb = sqrt(2.0)/db;
-    double ata[81]{}, original[81], vectors[81], values[9];
-    for (int k = 0; k < count; ++k) {
-        const auto p = points[indices ? indices[k] : k];
-        const double x = (p.ax-ax)*sa, y = (p.ay-ay)*sa;
-        const double u = (p.bx-bx)*sb, v = (p.by-by)*sb;
-        const double rows[18] = {0,0,0,-u,-v,-1,y*u,y*v,y, u,v,1,0,0,0,-x*u,-x*v,-x};
-        for (int r = 0; r < 2; ++r) for (int i = 0; i < 9; ++i)
-            for (int j = i; j < 9; ++j) {
-                ata[i*9+j] += rows[r*9+i]*rows[r*9+j];
-                ata[j*9+i] = ata[i*9+j];
-            }
+    n.sa = sqrt(2.0)/da; n.sb = sqrt(2.0)/db;
+    return true;
+}
+STITCH_HD inline void accumulateDlt(double* upper, const PointPair& p, const Normalization& n) {
+    const double x = (p.ax-n.mean[0])*n.sa, y = (p.ay-n.mean[1])*n.sa;
+    const double u = (p.bx-n.mean[2])*n.sb, v = (p.by-n.mean[3])*n.sb;
+    const double rows[18] = {0,0,0,-u,-v,-1,y*u,y*v,y, u,v,1,0,0,0,-x*u,-x*v,-x};
+    for (int r = 0; r < 2; ++r) {
+        int term = 0;
+        for (int i = 0; i < 9; ++i) for (int j = i; j < 9; ++j) upper[term++] += rows[r*9+i]*rows[r*9+j];
     }
+}
+STITCH_HD inline bool solveDlt(const double* upper, const Normalization& n, Matrix& h) {
+    double ata[81], original[81], vectors[81], values[9];
+    int term = 0;
+    for (int i = 0; i < 9; ++i) for (int j = i; j < 9; ++j) ata[i*9+j] = ata[j*9+i] = upper[term++];
     for (int i = 0; i < 81; ++i) original[i] = ata[i];
     if (!jacobi(ata, values, vectors)) return false;
     int first = 0;
@@ -158,8 +167,8 @@ STITCH_HD inline bool dlt(const PointPair* points, int count, const int* indices
         const double e = av-values[first]*vectors[i*9+first]; residual += e*e;
     }
     if (sqrt(residual) > 1e-7*largest+1e-10) return false;
-    const Matrix inverse_a = {{1/sa,0,ax, 0,1/sa,ay, 0,0,1}};
-    const Matrix transform_b = {{sb,0,-sb*bx, 0,sb,-sb*by, 0,0,1}};
+    const Matrix inverse_a = {{1/n.sa,0,n.mean[0], 0,1/n.sa,n.mean[1], 0,0,1}};
+    const Matrix transform_b = {{n.sb,0,-n.sb*n.mean[2], 0,n.sb,-n.sb*n.mean[3], 0,0,1}};
     h = multiply(inverse_a, multiply(normalized, transform_b));
     double scale = h.v[8];
     if (fabs(scale) <= 1e-12) {
@@ -169,6 +178,18 @@ STITCH_HD inline bool dlt(const PointPair* points, int count, const int* indices
     if (fabs(scale) < 1e-12) return false;
     for (int i = 0; i < 9; ++i) { h.v[i] /= scale; if (!finite(h.v[i])) return false; }
     return true;
+}
+// Optional indices select a sample/inlier subset without allocating device vectors.
+STITCH_HD inline bool dlt(const PointPair* points, int count, const int* indices, Matrix& h) {
+    if (count < 4) return false;
+    Normalization n;
+    double sum[4] = {0,0,0,0}, spread[2] = {0,0}, upper[kDltTerms] = {};
+    for (int i = 0; i < count; ++i) addCentroid(sum, pointAt(points, indices, i));
+    centroid(sum, count, n.mean);
+    for (int i = 0; i < count; ++i) addSpread(spread, pointAt(points, indices, i), n.mean);
+    if (!scales(spread, count, n)) return false;
+    for (int k = 0; k < count; ++k) accumulateDlt(upper, pointAt(points, indices, k), n);
+    return solveDlt(upper, n, h);
 }
 STITCH_HD inline std::uint32_t random(std::uint32_t& state) {
     state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state;

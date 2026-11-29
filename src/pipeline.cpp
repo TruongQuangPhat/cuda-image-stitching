@@ -117,7 +117,7 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
     out.stage_ms[5] = elapsed(start); out.e2e_ms = elapsed(begin);
     std::copy(best.h.v,best.h.v+9,out.H.begin());
     out.keypoints_a = static_cast<int>(da.keypoints.size()); out.keypoints_b = static_cast<int>(db.keypoints.size());
-    out.matches = static_cast<int>(matches.matches.size()); out.inliers = best.count;
+    out.matches = static_cast<int>(matches.matches.size()); out.inliers = best.count; out.ransac_iteration = best.iteration;
     out.reprojection_px = best.error/best.count;
     if (config.trace) {
         const auto grayHash = [](const warping::RgbImage& input) {
@@ -184,6 +184,7 @@ int runFinal(int argc, char** argv) {
             << ",\"warmups\":1,\"threshold_px\":" << config.threshold << ",\"environment\":" << environment
             << ",\"keypoints_a\":" << result.keypoints_a << ",\"keypoints_b\":" << result.keypoints_b
             << ",\"matches\":" << result.matches << ",\"inliers\":" << result.inliers
+            << ",\"ransac_iteration\":" << result.ransac_iteration
             << ",\"mean_reprojection_px\":" << result.reprojection_px << ",\"canvas_width\":" << result.panorama.width
             << ",\"canvas_height\":" << result.panorama.height << ",\"input_width\":" << b.width
             << ",\"input_height\":" << b.height << ",\"H_B_to_A\":[";
