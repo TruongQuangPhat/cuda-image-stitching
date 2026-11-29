@@ -59,30 +59,33 @@
   \end{tabularx}
 \end{frame}
 
-\begin{frame}{Dữ liệu: 3 site + 1 cặp khó}
+\begin{frame}{Dữ liệu: 3 site tự chụp + 1 cặp khó}
   \begin{columns}[T]
     \begin{column}{0.52\textwidth}
-      \small
+      \footnotesize
+      \renewcommand{\arraystretch}{1.0}
       \begin{tabular}{@{}lll@{}}
         \toprule
         Cặp & Site & Loại\\
         \midrule
-        \texttt{river} & Bờ sông (tự chụp) & Chuẩn\\
-        \texttt{building} & Toà nhà (tự chụp) & Chuẩn\\
-        \texttt{cmu1} & CMU / OpenPano & Chuẩn\\
-        \texttt{river\_sky} & Bờ sông (tự chụp) & \alert{Khó}\\
+        \texttt{school} & Giảng đường & Chuẩn\\
+        \texttt{building} & Toà nhà & Chuẩn\\
+        \texttt{river} & Bờ sông & Chuẩn\\
+        \texttt{facade} & Giảng đường & \alert{Khó}\\
         \bottomrule
       \end{tabular}
-      \vspace{3mm}
-      \begin{itemize}\small
-        \item Cắt hai khung 16:9 từ panorama điện thoại, overlap 35--40\%.
-        \item Mỗi cặp có 3 mức: 720p, 1080p, 4K.
-        \item Ảnh gốc nhỏ hơn 4K nên mức lớn được \alert{phóng ảnh} (có ghi rõ).
+      \vspace{2mm}
+      \begin{itemize}\footnotesize
+        \item Giảng đường: 2 ảnh chụp thường, phối cảnh thật.
+        \item Toà nhà, bờ sông: A, B cắt từ \alert{2 lần quét panorama khác nhau}, overlap $\approx$40\%.
+        \item 3 mức 720p, 1080p, 4K; ảnh gốc nhỏ hơn 4K nên mức lớn được \alert{phóng ảnh}.
       \end{itemize}
     \end{column}
     \begin{column}{0.46\textwidth}
-      \includegraphics[width=\linewidth]{input_river}\\[3pt]
-      \includegraphics[width=\linewidth]{input_building}
+      \centering
+      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_school}\\[3pt]
+      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_building}\\[3pt]
+      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_river}
     \end{column}
   \end{columns}
 \end{frame}

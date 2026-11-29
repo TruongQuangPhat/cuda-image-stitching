@@ -38,7 +38,7 @@ Nhóm xây dựng pipeline ghép hai ảnh có vùng chồng lấp bằng C++17/
 
 Mọi thành viên hiểu toàn pipeline, kể cả code ngoài phần mình phụ trách.
 
-Trên Colab, chọn runtime **GPU** rồi **Runtime → Run all**. Cell Thiết lập clone source tại commit ghim trong biến `SOURCE_REF`, cài thư viện và build bằng nvcc. Cell dữ liệu hỏi upload `Group09_Dataset.zip` khi chưa có thư mục `dataset/`. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
+Trên Colab, chọn runtime **GPU** rồi **Runtime → Run all**. Cell Thiết lập clone source tại commit ghim trong biến `SOURCE_REF`, cài thư viện và build bằng nvcc. Cell dữ liệu tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; muốn dùng dataset khác thì upload ZIP cùng tên vào **Files** trước khi chạy. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
 
 **Video thuyết trình:** <!-- ĐIỀN -->
 """)
@@ -60,6 +60,8 @@ if not (root / "src/final_setup.py").is_file():
     target = f"origin/{SOURCE_REF}" if remote.returncode == 0 else SOURCE_REF
     subprocess.run(["git", "-C", str(root), "checkout", "--force", "--detach", target], check=True)
 sys.path.insert(0, str(root / "src"))
+for name in ("final_setup", "final_support"):
+    sys.modules.pop(name, None)  # Run all on a reused runtime must load the code just checked out
 from final_setup import start
 report = start(root, SOURCE_REF)
 report.run("setup", report.setup)
@@ -79,7 +81,16 @@ Hai ảnh RGB A và B chụp cùng cảnh có vùng chung. Pipeline tìm điểm
 | P5 | Normalized DLT, RANSAC và refinement | H B→A, inliers |
 | P6 | Canvas, inverse bilinear warp, feather | Panorama RGB |
 
-**Dữ liệu.** Mỗi cặp gồm hai tấm chụp riêng bằng điện thoại: người chụp đứng yên và xoay máy giữa hai lần chụp, cầm ngang, ảnh gốc 4032×2268, vùng chồng lấp khoảng 30–50%, khoá phơi sáng và lấy nét (AE/AF lock) để hai tấm cùng độ sáng. Mỗi cặp được cắt giữa và thu nhỏ thành 1280×720, 1920×1080 và 3840×2160 từ cùng khung, nên cả ba mức đều là ảnh thật, không phóng. Cặp `standard` thuộc các địa điểm khác nhau; cặp `challenging` thử giới hạn của phương pháp. Cell dưới in bảng cặp ảnh từ `dataset/pairs.csv`.
+**Dữ liệu.** Bốn cặp ảnh nhóm tự chụp bằng điện thoại:
+
+| Cặp | Site | Loại | Nội dung |
+|---|---|---|---|
+| `school_standard` | Giảng đường | Chuẩn | Hai ảnh chụp thường từ hai vị trí gần nhau; B chụp xa hơn nên H có phối cảnh rõ |
+| `building_standard` | Toà nhà | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau; mặt tiền phủ cây, đài phun, người đi lại |
+| `river_standard` | Bờ sông | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau; tàu, cầu dây văng, cây |
+| `facade_challenging` | Giảng đường | Khó | Đứng yên, xoay máy; mặt tiền gồm các ô cột/ban công gần như giống hệt nhau |
+
+`src/make_crops.py` cắt các cặp 16:9 từ ảnh gốc (`dataset/raw/originals/`) và ghi toạ độ vào `dataset/CROPS.txt`; với hai site panorama, khung B được đặt bằng homography giữa hai lần quét. Ảnh panorama điện thoại đã được chiếu trụ nên quan hệ A–B ở hai site này gần tịnh tiến; cặp giảng đường có phối cảnh và parallax thật. Mỗi cặp được cắt giữa và đưa về 1280×720, 1920×1080 và 3840×2160 từ cùng khung; mức nào lớn hơn ảnh gốc thì được phóng LANCZOS và cell dưới đánh dấu bằng cột `upscaled`. Dataset được tải từ GitHub Release `final` và kiểm SHA-256; ZIP `Group09_Dataset.zip` do người chạy upload được ưu tiên.
 """)
 run_cell("dataset", "Chuẩn bị dữ liệu", "report.prepare_dataset()")
 md("""
@@ -232,7 +243,7 @@ Số liệu cho các bài học trên:
 """)
 run_cell("lessons", "Số liệu kết luận", "report.lessons()")
 md("""
-**Hạn chế.** Homography chỉ đúng khi cảnh gần phẳng hoặc máy xoay quanh tâm quang học; parallax từ dịch chuyển máy hoặc vật ở nhiều độ sâu gây bóng đôi. Feather không xử lý vật chuyển động giữa hai lần chụp.
+**Hạn chế.** Homography chỉ đúng khi cảnh gần phẳng hoặc máy xoay quanh tâm quang học; parallax từ dịch chuyển máy hoặc vật ở nhiều độ sâu gây bóng đôi. Hai site panorama gần tịnh tiến nên dễ hơn hai lần chụp riêng; ảnh gốc nhỏ hơn 4K nên mức 4K là ảnh phóng. Feather không xử lý vật chuyển động giữa hai lần chụp.
 
 **Hướng tiếp theo.** Pinned memory cho transfer, CUDA streams để xử lý hai ảnh song song ở P1–P3, shared-memory tiling cho blur, FAST và Harris.
 

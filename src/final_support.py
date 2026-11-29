@@ -51,6 +51,9 @@ PROFILE_SIZES = {v: ("large", "small") if v >= 5 else ("large",) for v in GPU_VE
 IDENTICAL_TO = {5: 4}
 RUNS = 10
 DATASET_ZIP = "Group09_Dataset.zip"
+# Dataset của nhóm trên GitHub Release `final`; đổi dataset thì thay URL và SHA-256 này.
+DATASET_URL = "https://github.com/TruongQuangPhat/cuda-image-stitching/releases/download/final/Group09_Dataset.zip"
+DATASET_HASH = "c098b12606ea70d18e441d90cbf16046c16cbb61f9d5e53ad8defb207954fdb8"
 SESSION = str(uuid.uuid4())
 NSYS = os.environ.get("STITCH_NSYS", "nsys")
 SOURCE_REF = None
@@ -242,32 +245,41 @@ def setup():
     print("Mỗi cấu hình: 1 warm-up và", RUNS, "lượt đo trong cùng tiến trình.")
 
 
-def dataset_archive():
-    """Group09_Dataset.zip ở repo, thư mục cha hoặc /content; trên Colab hỏi upload nếu chưa có."""
-    archive = next((p for p in (ROOT / DATASET_ZIP, ROOT.parent / DATASET_ZIP, Path("/content") / DATASET_ZIP) if p.is_file()), None)
-    if archive is not None:
-        return archive
+def download_dataset():
+    """Tải Group09_Dataset.zip từ Release và kiểm SHA-256 đã ghim."""
+    import urllib.request
+    archive = ROOT / "dataset_download.zip"
     try:
-        from google.colab import files
-    except ImportError:
-        raise FileNotFoundError(f"Thiếu dataset: đặt {DATASET_ZIP} (chứa dataset/pairs.csv và ảnh) ở thư mục gốc repo") from None
-    print(f"Chọn {DATASET_ZIP} (chứa dataset/pairs.csv và ảnh gốc).")
-    uploaded = files.upload()
-    if len(uploaded) != 1:
-        raise FileNotFoundError(f"Cần đúng một file {DATASET_ZIP}")
-    archive = ROOT / DATASET_ZIP
-    archive.write_bytes(next(iter(uploaded.values())))
+        with urllib.request.urlopen(DATASET_URL, timeout=120) as response, archive.open("wb") as out:
+            shutil.copyfileobj(response, out)
+    except Exception as error:
+        archive.unlink(missing_ok=True)
+        raise FileNotFoundError(f"Không tải được dataset từ {DATASET_URL} ({error}). "
+                                f"Upload {DATASET_ZIP} vào /content hoặc thư mục repo rồi chạy lại.") from None
+    if digest(archive) != DATASET_HASH:
+        archive.unlink()
+        raise ValueError(f"Dataset tải từ Release sai SHA-256 (cần {DATASET_HASH}); kiểm tra DATASET_URL/DATASET_HASH")
     return archive
 
 
 def prepare_dataset():
     folder = ROOT / "dataset"
     manifest = folder / "pairs.csv"
-    if not manifest.is_file():
-        archive = dataset_archive()
+    # ZIP người dùng upload được ưu tiên hơn bản trên Release và hơn dataset/ đã giải nén từ trước.
+    archive = next((p for p in (ROOT / DATASET_ZIP, ROOT.parent / DATASET_ZIP, Path("/content") / DATASET_ZIP) if p.is_file()), None)
+    origin = "upload"
+    if archive is None and not manifest.is_file():
+        archive, origin = download_dataset(), "release"
+    if archive is not None:
+        if (folder / "final").is_dir():
+            shutil.rmtree(folder / "final")  # bản resize cũ có thể thuộc dataset khác
         extract(archive, ROOT)
-        if not manifest.is_file():
-            raise FileNotFoundError(f"{archive.name} không chứa dataset/pairs.csv")
+    else:
+        origin = "dataset/ có sẵn"
+    if not manifest.is_file():
+        raise FileNotFoundError(f"{archive.name if archive else 'dataset/'} không chứa dataset/pairs.csv")
+    dataset_sha256 = digest(archive) if archive is not None else None
+    print(f"Dataset: {origin}" + (f" ({archive.name}, SHA-256 {dataset_sha256})" if archive is not None else ""))
     pairs = pd.read_csv(manifest, keep_default_na=False)
     required = {"pair_id", "site", "pair_type", "a", "b", "temporary", "source"}
     if not required.issubset(pairs.columns):
@@ -313,14 +325,15 @@ def prepare_dataset():
     pd.DataFrame(records).to_csv(OUT / "inputs.csv", index=False)
     environment = json.loads((OUT / "environment.json").read_text(encoding="utf-8"))
     environment["input_sha256"] = {r[side]: digest(ROOT / r[side]) for r in records for side in ("a", "b")}
+    environment["dataset_origin"], environment["dataset_sha256"] = origin, dataset_sha256
+    environment["pairs_sha256"] = digest(manifest)
     (OUT / "environment.json").write_text(json.dumps(environment, ensure_ascii=False, indent=2), encoding="utf-8")
     print("Các cặp trong dataset/pairs.csv (kích thước ảnh gốc sau khi xoay theo EXIF):")
     display(pd.DataFrame(sources_info))
-    scaled = sorted({(r["pair_id"], LABELS[r["resolution"]]) for r in records if r["upscaled"]})
-    if scaled:
-        print("CẢNH BÁO: ảnh nguồn nhỏ hơn mức đích nên bị phóng:", ", ".join(f"{p}/{l}" for p, l in scaled))
-    else:
-        print("Mọi mức 720p/1080p/4K đều cắt giữa và thu nhỏ từ ảnh gốc, không mức nào phải phóng.")
+    levels = pd.DataFrame(records).pivot(index="pair_id", columns="resolution", values="upscaled").reindex(columns=list(SIZES))
+    levels.columns = [LABELS[c] for c in levels.columns]
+    print("Mức nào phải phóng LANCZOS vì ảnh gốc nhỏ hơn (upscaled=True):")
+    display(levels.loc[[p.pair_id for p in pairs.itertuples()]])
 
 
 def checked_trace(folder):
@@ -606,38 +619,42 @@ def profile(version):
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-NSYS_ROW = re.compile(r"^\s*((?:-?[\d.,]+\s+){3,})(\S.*?)\s*$")
+def nsys_tables(text):
+    """Parse `nsys stats` text into {report: [(pct, total_ns, count, name)]}."""
+    tables, current = {}, None
+    for line in text.splitlines():
+        found = re.search(r"\((cuda_\w+)\):", line)
+        if line.strip().startswith("** ") and found:
+            current = tables.setdefault(found.group(1), [])
+            continue
+        parts = line.split(None, 8)
+        if current is not None and len(parts) == 9 and re.fullmatch(r"[\d.]+", parts[0]):
+            current.append((float(parts[0]), int(parts[1].replace(",", "")), int(parts[2].replace(",", "")), parts[8].strip()))
+    return tables
+
+
+def kernel_name(name):
+    """`stitching::<unnamed>::harrisNms(const unsigned…` -> `harrisNms`."""
+    name = name.removeprefix("void ").replace("<unnamed>::", "").replace("(anonymous namespace)::", "")
+    return re.split(r"[<(]", name, maxsplit=1)[0].split("::")[-1]
 
 
 def nsys_table(version, resolution, report_name):
-    """Một bảng trong output text của nsys stats: % thời gian, tổng ns, số lần (instances/calls), tên."""
+    """Một bảng của trace đã lưu: % thời gian, tổng ns, số lần (instances/calls), tên."""
     path = OUT / f"profiling/v{version}_{resolution}_stats.txt"
     if not path.is_file():
         return None
-    rows, inside, body = [], False, False
-    for line in path.read_text(encoding="utf-8").splitlines():
-        text = line.strip()
-        if text.startswith("** "):
-            inside, body = f"({report_name})" in text, False
-        elif inside and text.startswith("Time (%)"):
-            body = True
-        elif inside and body and text and not text.startswith("--"):
-            match = NSYS_ROW.match(line)
-            if match:
-                # Newer nsys prints thousands separators (274,546,184).
-                numbers = [float(x.replace(",", "")) for x in match.group(1).split()]
-                rows.append({"name": match.group(2), "time_pct": numbers[0], "total_ns": numbers[1], "count": numbers[2]})
-    return pd.DataFrame(rows, columns=["name", "time_pct", "total_ns", "count"])
+    rows = nsys_tables(path.read_text(encoding="utf-8")).get(report_name, [])
+    return pd.DataFrame(rows, columns=["time_pct", "total_ns", "count", "name"])
 
 
 def kernel_label(name):
+    """Gộp mọi kernel sort của Thrust/CUB thành một nhóm để so thứ hạng với các kernel của nhóm."""
     if re.search("sort", name, re.I):
         return SORT_GROUP
     if "thrust" in name or "cub::" in name:
         return "Thrust khác"
-    base = name.replace("(anonymous namespace)::", "").replace("<unnamed>::", "")
-    base = re.sub(r"^void\s+", "", base).split("(")[0]
-    return re.sub(r"<.*", "", base).split("::")[-1] or name[:40]
+    return kernel_name(name) or name[:40]
 
 
 def grouped(table, key, share):
@@ -1055,7 +1072,10 @@ def include_in_bundle(path):
 def export_pdf(notebook):
     import nbformat
     from nbconvert import HTMLExporter
+    import logging
     from weasyprint import HTML
+    logging.getLogger("weasyprint").setLevel(logging.ERROR)  # font-subsetting notices are not report content
+    logging.getLogger("fontTools").setLevel(logging.ERROR)
     from bs4 import BeautifulSoup
     exporter = HTMLExporter(template_name="classic", exclude_input=True)
     html, _ = exporter.from_notebook_node(nbformat.read(notebook, as_version=4))

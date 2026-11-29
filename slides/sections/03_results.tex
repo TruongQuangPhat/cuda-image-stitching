@@ -31,37 +31,38 @@
   \end{columns}
 \end{frame}
 
-\begin{frame}{Gallery -- bờ sông (1080p)}
+\begin{frame}{Gallery -- giảng đường (1080p)}
   \centering
-  \includegraphics[height=0.3\textheight]{input_river_a}\hspace{2mm}
-  \includegraphics[height=0.3\textheight]{input_river_b}\\[2mm]
-  \includegraphics[width=0.92\textwidth,height=0.36\textheight,keepaspectratio]{pano_river}\\
-  {\footnotesize Panorama V5, \RiverInliers\ inlier; trùng V0 (MAE $\le 1$)}
+  \includegraphics[height=0.3\textheight]{input_school_a}\hspace{2mm}
+  \includegraphics[height=0.3\textheight]{input_school_b}\\[2mm]
+  \includegraphics[width=0.92\textwidth,height=0.38\textheight,keepaspectratio]{pano_school}\\
+  {\footnotesize Hai ảnh chụp ở hai vị trí (B xa hơn): H có phối cảnh rõ. Panorama V5, \SchoolInliers\ inlier; trùng V0 (MAE $\le 1$)}
 \end{frame}
 
-\begin{frame}{Gallery -- toà nhà và CMU (1080p)}
+\begin{frame}{Gallery -- toà nhà và bờ sông (1080p)}
   \centering
-  \includegraphics[width=0.9\textwidth,height=0.34\textheight,keepaspectratio]{pano_building}\\
-  {\footnotesize \texttt{building\_standard}: \BuildingInliers\ inlier}\\[2mm]
-  \includegraphics[width=0.9\textwidth,height=0.3\textheight,keepaspectratio]{pano_cmu1}\\
-  {\footnotesize \texttt{cmu1\_standard}: \CmuInliers\ inlier}
+  \includegraphics[width=0.9\textwidth,height=0.33\textheight,keepaspectratio]{pano_building}\\
+  {\footnotesize \texttt{building\_standard}: \BuildingInliers\ inlier; người đi bộ tạo bóng mờ ở vùng trộn}\\[2mm]
+  \includegraphics[width=0.9\textwidth,height=0.33\textheight,keepaspectratio]{pano_river}\\
+  {\footnotesize \texttt{river\_standard}: \RiverInliers\ inlier; A, B từ hai lần quét panorama khác nhau}
 \end{frame}
 
-\begin{frame}{Failure case -- bầu trời ít texture}
+\begin{frame}{Failure case -- mặt tiền lặp lại}
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
-      \includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{input_sky}\\[1pt]
-      {\scriptsize Ảnh A và B (overlap 35\%)}\\[3pt]
-      \IfFileExists{figures/pano_sky.jpg}{\includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{pano_sky}\\[1pt]
-      {\scriptsize 1080p: \SkyInliers\ inlier, viền ảnh B bị nghiêng}}{}
+      \includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{input_facade}\\[1pt]
+      {\scriptsize Ảnh A và B: đứng yên, xoay máy}\\[3pt]
+      \includegraphics[width=\linewidth,height=0.34\textheight,keepaspectratio]{pano_facade}\\[1pt]
+      {\scriptsize Panorama 1080p: cột và lan can bị \alert{bóng đôi}}
     \end{column}
     \begin{column}{0.48\textwidth}
       \small
       \begin{itemize}
-        \item Mây chuyển sắc mềm nên FAST (ngưỡng 20) tìm được rất ít góc.
-        \item \alert{\SkyFailRes}: không đủ 4 điểm khớp tin cậy, mọi version \alert{từ chối}, không tạo panorama.
-        \item Mức lớn hơn: inlier dồn ở cột tàu sát mép dưới, H \alert{méo} (shear/scale) dù đáp án đúng chỉ là tịnh tiến.
-        \item Khắc phục: yêu cầu inlier phân bố đều, ngưỡng FAST thích nghi, descriptor gradient, tăng overlap.
+        \item Các ô cột, ban công gần như giống hệt nhau.
+        \item Descriptor khớp cả ô bên cạnh: match \alert{trỏ sai ô}.
+        \item RANSAC chọn H theo match sai, ảnh B đặt lệch.\\{\footnotesize Inlier/match: \FacadeByRes}
+        \item Số liệu trông bình thường, phải nhìn ảnh.
+        \item Khắc phục: đặc trưng không lặp, kiểm tra NCC vùng chồng lấp.
       \end{itemize}
     \end{column}
   \end{columns}

@@ -6,9 +6,9 @@ Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V
 
 ## Cách chạy trên Colab
 
-1. Mở [Group09_Final.ipynb](Group09_Final.ipynb) trên Colab, chọn runtime GPU rồi **Run all**.
-2. Cell Thiết lập clone repo tại `SOURCE_REF` (commit hoặc tag ghim ở đầu cell), cài thư viện và build bằng nvcc.
-3. Cell dữ liệu dùng `Group09_Dataset.zip` ở `/content` hoặc thư mục repo; nếu chưa có thì hỏi upload. Không có dataset thì dừng với thông báo lỗi.
+1. Mở [Group09_Final.ipynb](Group09_Final.ipynb) trên Colab, chọn runtime GPU rồi **Runtime → Run all**. Không cần upload file nào.
+2. Cell Thiết lập clone repo tại `SOURCE_REF` (commit hoặc tag ghim ở đầu cell), cài thư viện và build bằng nvcc. Chạy lại Run all trên cùng runtime sẽ nạp lại helper vừa checkout.
+3. Cell dữ liệu tải `Group09_Dataset.zip` từ [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256 (`DATASET_URL`/`DATASET_HASH` ở đầu `src/final_support.py`). Muốn dùng dataset khác, upload ZIP tên `Group09_Dataset.zip` vào **Files** trước khi chạy; ZIP upload được ưu tiên hơn bản trên Release. Không tải được và không có ZIP thì cell dừng với thông báo lỗi.
 4. Ô cuối lưu notebook có outputs, PDF, HTML và ZIP kết quả.
 
 `probe/probe_v1_v6.ipynb` là notebook kiểm tra nhanh V0–V6 trên Colab (build, `check_final.py`, đo một cặp ở ba mức, Nsight).
@@ -34,7 +34,18 @@ Cột bắt buộc của `pairs.csv`:
 | `temporary` | `true`/`false` (cũng nhận `1/0`, `yes/no`): cặp dữ liệu tạm/công khai |
 | `source` | Nguồn ảnh |
 
-Ràng buộc: ít nhất 4 cặp, cặp `standard` thuộc ít nhất 3 `site` khác nhau, có ít nhất một cặp `challenging`. Helper cắt giữa (center crop) và thu nhỏ mỗi cặp thành 1280×720, 1920×1080 và 3840×2160 vào `dataset/final/<pair_id>/<mức>/{a,b}.ppm`. Ảnh gốc 4032×2268 nên không mức nào phải phóng; nếu có, cell dữ liệu in cảnh báo.
+Dataset của nhóm (`Group09_Dataset.zip` trong [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final)):
+
+| pair_id | Site | Loại | Nguồn |
+|---|---|---|---|
+| `school_standard` | Giảng đường | Chuẩn | Hai ảnh chụp thường từ hai vị trí gần nhau |
+| `building_standard` | Toà nhà | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau |
+| `river_standard` | Bờ sông | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau |
+| `facade_challenging` | Giảng đường | Khó | Đứng yên xoay máy; mặt tiền lặp lại |
+
+Ảnh gốc nằm trong `dataset/raw/originals/`; `python src/make_crops.py` tạo lại các cặp 16:9 và `dataset/CROPS.txt`. Với hai site panorama, khung B được đặt bằng homography giữa hai lần quét để overlap khoảng 40%.
+
+Ràng buộc: ít nhất 4 cặp, cặp `standard` thuộc ít nhất 3 `site` khác nhau, có ít nhất một cặp `challenging`. Helper cắt giữa (center crop) và resize mỗi cặp thành 1280×720, 1920×1080 và 3840×2160 vào `dataset/final/<pair_id>/<mức>/{a,b}.ppm`; ảnh gốc nhỏ hơn mức đích được phóng (cột `upscaled` trong `output/final/inputs.csv`, cell dữ liệu in bảng theo từng mức).
 
 ## Phiên bản và phương pháp
 
@@ -78,6 +89,7 @@ src/
 ├── notebook_support.py             # Helper Midterm
 ├── final_setup.py                  # Cài dependencies, import helper cho notebook
 ├── final_support.py                # Build/data/benchmark/Nsight/phân tích/export Final
+├── make_crops.py                   # Cắt các cặp A/B 16:9 của dataset từ ảnh gốc
 ├── make_final_notebook.py          # Sinh khung Group09_Final.ipynb
 └── check_final.py / check_primitives.cpp # Kiểm tra từng primitive, CPU–GPU và lỗi CLI
 ```
@@ -86,7 +98,7 @@ src/
 
 ## Build trên Linux/WSL
 
-Yêu cầu Python 3.10+, g++ C++17, NVIDIA GPU và CUDA Toolkit có nvcc/Thrust. Colab cần runtime GPU. Tên GPU và bộ nhớ được lưu cùng kết quả. Canvas tối đa là mức nhỏ hơn giữa 64 Mi pixel và 8 lần diện tích ảnh đầu vào lớn hơn. GPU cấp phát theo canvas thực tế sau khi kiểm tra bộ nhớ khả dụng.
+Yêu cầu Python 3.10+, g++ C++17, NVIDIA GPU và CUDA Toolkit có nvcc/Thrust. Đã chạy trên Tesla T4 16 GB (Colab, driver 580, CUDA 13) và RTX 3060 Laptop 6 GB (WSL Ubuntu 24.04, CUDA Toolkit 12.6, g++ 13.3). Colab cần runtime GPU. Tên GPU và bộ nhớ được lưu cùng kết quả. Canvas tối đa là mức nhỏ hơn giữa 64 Mi pixel và 8 lần diện tích ảnh đầu vào lớn hơn. GPU cấp phát theo canvas thực tế sau khi kiểm tra bộ nhớ khả dụng.
 
 ```bash
 python -m pip install numpy pandas pillow matplotlib ipython nbconvert weasyprint
@@ -141,6 +153,8 @@ output/final/
 PDF được xuất từ notebook có outputs bằng nbconvert/WeasyPrint. Trên Linux cần Pango; Colab setup tự cài nếu thiếu. ZIP kết quả gồm notebook/PDF, source, README, CSV/JSON/log, trace Nsight dạng text và charts; không đóng lặp toàn bộ PNG/PPM. PDF, HTML và ZIP không track trong Git.
 
 ## Slide
+
+PDF notebook và PDF slide của lần chạy cuối được đính kèm ở [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final).
 
 `slides/` chứa nguồn slide Beamer: `python slides/make_figures.py` sinh `slides/figures/` (hình/bảng/số liệu) từ `output/final/` của lần chạy mới, rồi `cd slides && latexmk -xelatex main.tex` (không có Perl thì chạy `xelatex main.tex` hai lần).
 
