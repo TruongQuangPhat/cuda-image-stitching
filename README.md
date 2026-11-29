@@ -6,8 +6,8 @@ Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V
 
 ## Cách chạy trên Colab
 
-1. Tạo gói source: `python src/make_final_notebook.py --archive-only` (sinh `Group09_Final_Source.zip`, không track trong Git).
-2. Mở [Group09_Final.ipynb](Group09_Final.ipynb), chọn runtime GPU, upload `Group09_Final_Source.zip` và ZIP dataset `Group09_Dataset.zip` (xem mục Dataset) vào **Files** (hoặc điền URL HTTPS + SHA-256 của source ZIP vào cell setup), rồi **Run all**.
+1. Tải `Group09_Dataset.zip` ở [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final).
+2. Mở [Group09_Final.ipynb](Group09_Final.ipynb) trên Colab, chọn runtime GPU, upload `Group09_Dataset.zip` vào **Files**, rồi **Runtime → Run all**. Ô setup tự tải `Group09_Final_Source.zip` từ Release và kiểm tra SHA-256 đã ghim.
 3. Nếu thiếu `Group09_Dataset.zip`, notebook hỏi upload ZIP chứa `dataset/pairs.csv` và ảnh.
 4. Ô cuối lưu notebook có outputs, PDF, HTML và ZIP kết quả.
 
@@ -31,6 +31,17 @@ Cột bắt buộc của `pairs.csv`:
 | `a`, `b` | Đường dẫn ảnh trái/phải trong `dataset/` |
 | `temporary` | `true`/`false` (cũng nhận `1/0`, `yes/no`): cặp dữ liệu tạm/công khai |
 | `source` | Nguồn ảnh |
+
+Dataset của nhóm (`Group09_Dataset.zip` trong [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final)):
+
+| pair_id | Site | Loại | Nguồn |
+|---|---|---|---|
+| `school_standard` | Giảng đường | Chuẩn | Hai ảnh chụp thường từ hai vị trí gần nhau |
+| `building_standard` | Toà nhà | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau |
+| `river_standard` | Bờ sông | Chuẩn | A, B cắt từ hai lần quét panorama khác nhau |
+| `facade_challenging` | Giảng đường | Khó | Đứng yên xoay máy; mặt tiền lặp lại |
+
+Ảnh gốc nằm trong `dataset/raw/originals/`; `python src/make_crops.py` tạo lại các cặp 16:9 và `dataset/CROPS.txt`. Với hai site panorama, khung B được đặt bằng homography giữa hai lần quét để overlap khoảng 40%.
 
 Ràng buộc: ít nhất 4 cặp, cặp `standard` thuộc ít nhất 3 `site` khác nhau, có ít nhất một cặp `challenging`. Helper cắt giữa (center crop) và resize mỗi cặp thành 1280×720, 1920×1080 và 3840×2160 vào `dataset/final/<pair_id>/<mức>/{a,b}.ppm`; ảnh gốc nhỏ hơn mức đích được phóng (cột `upscaled` trong `output/final/inputs.csv`).
 
@@ -74,6 +85,7 @@ src/
 ├── notebook_support.py             # Helper Midterm
 ├── final_setup.py                  # Giải nén source và cài dependencies
 ├── final_support.py                # Build/data/benchmark/export Final
+├── make_crops.py                   # Cắt các cặp A/B 16:9 của dataset từ ảnh gốc
 ├── make_final_notebook.py          # Tạo notebook và gói source ZIP riêng
 └── check_final.py / check_primitives.cpp # Kiểm tra từng primitive, CPU–GPU và lỗi CLI
 ```
@@ -82,7 +94,7 @@ src/
 
 ## Build trên Linux/WSL
 
-Yêu cầu Python 3.10+, g++ C++17, NVIDIA GPU và CUDA Toolkit có nvcc/Thrust. Colab cần runtime GPU. Tên GPU và bộ nhớ được lưu cùng kết quả. Canvas tối đa là mức nhỏ hơn giữa 64 Mi pixel và 8 lần diện tích ảnh đầu vào lớn hơn. GPU cấp phát theo canvas thực tế sau khi kiểm tra bộ nhớ khả dụng.
+Yêu cầu Python 3.10+, g++ C++17, NVIDIA GPU và CUDA Toolkit có nvcc/Thrust. Đã chạy trên Tesla T4 16 GB (Colab, driver 580, CUDA 13) và RTX 3060 Laptop 6 GB (WSL Ubuntu 24.04, CUDA Toolkit 12.6, g++ 13.3). Colab cần runtime GPU. Tên GPU và bộ nhớ được lưu cùng kết quả. Canvas tối đa là mức nhỏ hơn giữa 64 Mi pixel và 8 lần diện tích ảnh đầu vào lớn hơn. GPU cấp phát theo canvas thực tế sau khi kiểm tra bộ nhớ khả dụng.
 
 ```bash
 python -m pip install numpy pandas pillow matplotlib ipython nbconvert weasyprint
@@ -138,11 +150,19 @@ Khi sửa source trước benchmark, cập nhật gói ZIP đi kèm notebook:
 python src/make_final_notebook.py --archive-only
 ```
 
-Lệnh này cập nhật ZIP source và khung notebook trong ZIP, giữ lượt chạy đã lưu trong notebook. Ghim SHA-256 của đúng ZIP đã phát hành vào cell setup của notebook rồi đo lại từ đầu.
+Lệnh này cập nhật ZIP source và khung notebook trong ZIP, giữ lượt chạy đã lưu trong notebook. Sau khi đưa ZIP lên Release, ghim URL và SHA-256 vào ô setup (chỉ ghi notebook, không đóng gói lại ZIP) rồi đo lại từ đầu:
+
+```bash
+python src/make_final_notebook.py --pin <URL HTTPS của ZIP> <SHA-256>
+```
+
+Bản notebook nằm trong ZIP luôn để trống phần ghim, vì SHA-256 mô tả chính ZIP đó.
 
 PDF được xuất từ notebook có outputs bằng nbconvert/WeasyPrint. Trên Linux cần Pango; Colab setup tự cài nếu thiếu. Sau Run all, nhóm vẫn phải mở PDF kiểm tra bố cục/bảng/ảnh. ZIP kết quả gồm source ZIP, source, README, notebook/PDF, CSV/JSON/log và charts; không đóng lặp toàn bộ PNG/PPM. PDF, HTML và ZIP không track trong Git.
 
 ## Slide
+
+PDF notebook và PDF slide của lần chạy cuối được đính kèm ở [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final).
 
 `slides/` chứa nguồn slide Beamer: `python slides/make_figures.py` sinh `slides/figures/` (hình/bảng/số liệu) từ `output/final/` của lần chạy mới, rồi `cd slides && latexmk -xelatex main.tex` (không có Perl thì chạy `xelatex main.tex` hai lần).
 
