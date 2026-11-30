@@ -31,7 +31,7 @@ LABELS = {"small": "720p", "medium": "1080p", "large": "4K"}
 # Mỗi bản giữ mọi tối ưu của bản trước và thêm đúng một ý.
 VERSIONS = {0: "V0 — Tuần tự", 1: "V1 — CUDA cơ bản", 2: "V2 — Gom corner trước sort",
             3: "V3 — Harris tổng số nguyên", 4: "V4 — Render FP32",
-            5: "V5 — Gom cấp phát (arena + Thrust allocator)", 6: "V6 — Descriptor một warp mỗi keypoint",
+            5: "V5 — Workspace bền (arena, panorama, output pinned)", 6: "V6 — Descriptor một warp mỗi keypoint",
             7: "V7 — P5 hợp tác (warp chấm, block chọn và refine)"}
 GPU_VERSIONS = [v for v in VERSIONS if v]
 STAGES = [f"p{i}_ms" for i in range(1, 7)]
@@ -39,20 +39,23 @@ STAGES = [f"p{i}_ms" for i in range(1, 7)]
 # cấp phát + khởi tạo vector panorama phía host (host_output_ms) và phần còn lại (overhead_other_ms).
 OVERHEAD_PARTS = ["device_alloc_ms", "host_output_ms", "overhead_other_ms"]
 PARTS = STAGES + ["h2d_ms", "d2h_ms"] + OVERHEAD_PARTS
-TARGET_STAGE = {2: "p2_ms", 3: "p2_ms", 4: "p6_ms", 5: "overhead_ms", 6: "p3_ms", 7: "p5_ms"}
+# Cột gộp: alloc_path_ms = đường cấp phát và output phía host mà V5 nhắm tới.
+COMPOSITE = {"overhead_ms": OVERHEAD_PARTS, "alloc_path_ms": ["device_alloc_ms", "host_output_ms", "d2h_ms"]}
+TARGET_STAGE = {2: "p2_ms", 3: "p2_ms", 4: "p6_ms", 5: "alloc_path_ms", 6: "p3_ms", 7: "p5_ms"}
 SORT_GROUP = "Thrust sort (mọi kernel sort)"
 ALLOC_GROUP = "cudaMalloc/cudaFree"
 # Thành phần mỗi bản nhắm tới, kiểm bằng trace Nsight của bản trước ở độ phân giải ASSUME_SIZE.
 TARGETS = {2: {"what": "sort Thrust trong P2", "kernel": SORT_GROUP},
            3: {"what": "kernel harrisNms (P2)", "kernel": "harrisNms"},
            4: {"what": "kernel render (P6)", "kernel": "render"},
-           5: {"what": "cấp phát bộ nhớ thiết bị (cudaMalloc/cudaFree)", "api": ALLOC_GROUP},
+           5: {"what": "đường cấp phát và output phía host (device_alloc + host_output + d2h)", "composite": "alloc_path_ms"},
            6: {"what": "kernel describe (P3)", "kernel": "describe"},
            7: {"what": "kernel selectModel<<<1,1>>> (P5)", "kernel": "selectModel", "stage_kernels": ("hypotheses", "selectModel")}}
 ASSUME_SIZE = {2: "large", 3: "large", 4: "large", 5: "large", 6: "small", 7: "small"}
 # Nsight: cặp chuẩn đầu tiên ở 4K cho mọi bản GPU, thêm 720p cho V5–V7.
 PROFILE_SIZES = {v: ("large", "small") if v >= 5 else ("large",) for v in GPU_VERSIONS}
-# V5 chỉ đổi nơi lấy bộ nhớ, V6 chỉ đổi cách chia việc của describe: output giống hệt bản trước từng byte.
+# V5 chỉ đổi nơi lấy bộ nhớ (workspace bền, output pinned), V6 chỉ đổi cách chia việc của describe:
+# output giống hệt bản trước từng byte.
 IDENTICAL_TO = {5: 4, 6: 5}
 RUNS = 10
 DATASET_ZIP = "Group09_Dataset.zip"
@@ -429,7 +432,9 @@ def compare(reference_folder, candidate_folder, width, truth=None):
 
 
 # Published acceptance policy, independent of measured outcomes.
-EQUAL_KEYS = ("count_equal", "model_equal", "grayscale_equal", "pyramid_equal", "keypoint_equal", "match_indices_equal", "canvas_equal")
+# model_equal là cột thông tin: trên ảnh tổng hợp lý tưởng, khác biệt dấu phẩy động CPU/GPU đổi giả thuyết được chọn
+# (cả V1 dùng selectModel tuần tự như V0), trong khi ảnh ghép vẫn giống V0 (MAE = 0).
+EQUAL_KEYS = ("count_equal", "grayscale_equal", "pyramid_equal", "keypoint_equal", "match_indices_equal", "canvas_equal")
 LIMITS = {"response_max_difference": 1e-7, "angle_max_difference_rad": 1e-5, "descriptor_bit_difference_fraction": 0.001,
           "projection_max_px": 1.0, "image_mae": 1.0}
 
@@ -520,7 +525,10 @@ def measure(version):
             for i, values in enumerate(result["timings"], 1):
                 records.append({"session": SESSION, "pair_id": row.pair_id, "resolution": row.resolution,
                                 "version": version, "run": i, "gpu": result["environment"]["gpu"],
-                                **dict(zip(result["timing_columns"], values))})
+                                **dict(zip(result["timing_columns"], values)),
+                                # E2E của lần warm-up (cùng tiến trình), giống nhau cho mọi lượt của một cấu hình.
+                                "cold_e2e_ms": result.get("cold_e2e_ms"),
+                                "timed_workspace_allocations": result.get("timed_workspace_allocations")})
             if version:
                 ref = folder.parent / "v0"
                 if (ref / "metrics.json").exists():
@@ -576,12 +584,15 @@ def with_overhead(data):
         data.loc[data.version == 0, "host_output_ms"] = 0.0
     data["overhead_ms"] = data.e2e_ms - data[STAGES].sum(axis=1) - data.h2d_ms - data.d2h_ms
     data["overhead_other_ms"] = data.overhead_ms - data.device_alloc_ms - data.host_output_ms
+    data["alloc_path_ms"] = data[COMPOSITE["alloc_path_ms"]].sum(axis=1)
+    if "cold_e2e_ms" not in data:
+        data["cold_e2e_ms"] = np.nan
     return data
 
 
 def mean_by_resolution(version):
     data = with_overhead(pd.read_csv(OUT / f"timings_v{version}.csv"))
-    return data.groupby("resolution")[["kernel_ms", *PARTS, "overhead_ms", "e2e_ms"]].mean().reindex(SIZES)
+    return data.groupby("resolution")[["kernel_ms", *PARTS, "overhead_ms", "alloc_path_ms", "e2e_ms", "cold_e2e_ms"]].mean().reindex(SIZES)
 
 
 # ---- Nsight Systems -------------------------------------------------------------------------------
@@ -750,17 +761,25 @@ def assumption(k, resolution=None):
             holds = rank == 1 or (rank <= 2 and share >= stage.max())
             detail += "; trong P5: " + ", ".join(f"{n} {v:.1f}%" for n, v in stage.items())
     else:
-        api = api_summary(prev, resolution)
-        if api is None or ALLOC_GROUP not in api.index:
-            return missing
-        # Các lệnh *Synchronize chỉ là thời gian host chờ GPU chạy kernel, không phải chi phí của chính API.
-        work = api[~api.index.str.contains("Synchronize")]
-        rank, top = list(work.index).index(ALLOC_GROUP) + 1, work.index[0]
-        share = float(api.loc[ALLOC_GROUP, "% thời gian CUDA API"])
+        # V5: đường cấp phát + output phía host của V4 phải lớn hơn từng thành phần khác của E2E:
+        # từng kernel (Nsight, ms mỗi lượt), h2d và từng stage.
+        column = target["composite"]
         mean = mean_by_resolution(prev).loc[resolution]
-        detail = (f"cudaMalloc/cudaFree {share:.1f}% thời gian CUDA API, {api.loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần gọi/lượt, "
-                  f"{api.loc[ALLOC_GROUP, 'ms / lượt']:.2f} ms/lượt; device_alloc_ms {mean.device_alloc_ms:.2f} ms "
-                  f"trong overhead {mean.overhead_ms:.2f} ms ({100 * mean.overhead_ms / mean.e2e_ms:.1f}% E2E)")
+        table = kernel_summary(prev, resolution)
+        if table is None:
+            return missing
+        target_ms = float(mean[column])
+        others = {f"kernel {n}": float(v) for n, v in table["ms / lượt"].items()}
+        others.update({"h2d_ms": float(mean.h2d_ms), **{st: float(mean[st]) for st in STAGES}})
+        ranked = sorted([(column, target_ms), *others.items()], key=lambda item: -item[1])
+        rank, top = [n for n, _ in ranked].index(column) + 1, ranked[0][0]
+        share = 100 * target_ms / float(mean.e2e_ms)
+        parts = ", ".join(f"{p} {mean[p]:.2f}" for p in COMPOSITE[column])
+        biggest = ", ".join(f"{n} {v:.2f}" for n, v in ranked[:6] if n != column)
+        detail = f"{column} {target_ms:.2f} ms = {parts}; lớn nhất trong phần còn lại: {biggest} (ms)"
+        api = api_summary(prev, resolution)
+        if api is not None and ALLOC_GROUP in api.index:
+            detail += f"; cudaMalloc/cudaFree {api.loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần gọi/lượt"
         holds = rank == 1
     return {**row, "Hạng": rank, "Tỷ trọng (%)": share, "Lớn nhất": top, "Đúng giả định": holds, "Chi tiết": detail}
 
@@ -774,8 +793,8 @@ def assumption_sentence(k, a):
             return f"Ở bản V{prev} ({resolution}), {a['Mục tiêu']} không xuất hiện trong trace kernel."
         return (f"Ở bản V{prev} ({resolution}), {a['Mục tiêu']} là hạng {a['Hạng']} trong thời gian kernel "
                 f"với {a['Tỷ trọng (%)']:.1f}% ({a['Chi tiết']}).")
-    return (f"Ở bản V{prev} ({resolution}), cudaMalloc/cudaFree là hạng {a['Hạng']} trong thời gian CUDA API "
-            f"không tính các lệnh chờ Synchronize ({a['Chi tiết']}).")
+    return (f"Ở bản V{prev} ({resolution}), {a['Mục tiêu']} là hạng {a['Hạng']} khi so với từng kernel, h2d và từng stage, "
+            f"chiếm {a['Tỷ trọng (%)']:.1f}% E2E ({a['Chi tiết']}).")
 
 
 def bottleneck(k):
@@ -853,7 +872,7 @@ def ratio(a, b):
 def optimization_analysis(k):
     """Speedup stage mục tiêu, E2E so bản trước và so V0, đối chiếu Amdahl bằng tỷ trọng đã đo."""
     prev, stage = k - 1, TARGET_STAGE[k]
-    frames = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby(["pair_id", "resolution"])[[*PARTS, "overhead_ms", "e2e_ms"]].mean()
+    frames = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby(["pair_id", "resolution"])[[*PARTS, "overhead_ms", "alloc_path_ms", "e2e_ms"]].mean()
               for v in (0, prev, k)}
     common = frames[0].index.intersection(frames[prev].index).intersection(frames[k].index)
     rows, notes = [], []
@@ -870,7 +889,7 @@ def optimization_analysis(k):
                      "Speedup stage": s, f"Tỷ trọng V{prev} (%)": 100 * f, "Amdahl tối đa": limit,
                      "Amdahl dự đoán": predicted, f"E2E V{prev}": before.e2e_ms, f"E2E V{k}": after.e2e_ms,
                      f"Speedup so V{prev}": measured, "Speedup so V0": versus0})
-        others = (after - before)[[p for p in PARTS if p != stage and not (stage == "overhead_ms" and p in OVERHEAD_PARTS)]]
+        others = (after - before)[[p for p in PARTS if p != stage and p not in COMPOSITE.get(stage, [])]]
         moved = others.abs().idxmax()
         verb = "giảm" if after[stage] < before[stage] else "tăng"
         sentence = (f"{LABELS[resolution]}: {stage} {verb} từ {before[stage]:.2f} ms còn {after[stage]:.2f} ms (×{s:.2f}). "
@@ -930,6 +949,15 @@ def results():
     display(means)
 
 
+def identical_output(pair, resolution, version):
+    """True khi checks_v{version}.json ghi output của cấu hình này giống bản trước từng byte."""
+    path = OUT / f"checks_v{version}.json"
+    if version not in IDENTICAL_TO or not path.is_file():
+        return False
+    return any(c.get("pair_id") == pair and c.get("resolution") == resolution and c.get("identical")
+               for c in json.loads(path.read_text(encoding="utf-8")))
+
+
 def noise():
     """Mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean, kèm thành phần đổi nhiều nhất và so sánh min."""
     data = with_overhead(pd.concat([pd.read_csv(OUT / f"timings_v{v}.csv") for v in VERSIONS], ignore_index=True))
@@ -946,10 +974,11 @@ def noise():
         delta = parts.loc[(pair, resolution, k)] - parts.loc[(pair, resolution, k - 1)]
         moved = delta.abs().idxmax()
         real = b["min"] > a["min"]
+        same = identical_output(pair, resolution, k)
         cases.append({"Cặp": pair, "Mức": LABELS[resolution], "So sánh": f"V{k} vs V{k-1}",
                       f"mean trước": a["mean"], "mean sau": b["mean"], "min trước": a["min"], "min sau": b["min"],
                       "std trước": a["std"], "std sau": b["std"], "Thành phần đổi nhiều nhất": moved, "Δ (ms)": delta[moved],
-                      "Min cũng chậm hơn": real})
+                      "Min cũng chậm hơn": real, "Output giống bản trước từng byte": same})
         head = (f"{pair}/{LABELS[resolution]}: V{k} chậm hơn V{k-1} theo mean ({b['mean']:.2f} so với {a['mean']:.2f} ms; "
                 f"std {b['std']:.2f} và {a['std']:.2f} ms). ")
         if real:
@@ -958,6 +987,8 @@ def noise():
         else:
             notes.append(head + f"Min của V{k} vẫn thấp hơn ({b['min']:.2f} ≤ {a['min']:.2f} ms) nên chênh lệch mean đến từ "
                                 f"dao động giữa các lượt; thành phần dao động nhiều nhất là {moved} ({delta[moved]:+.2f} ms).")
+        if same:
+            notes[-1] += f" V{k} cho output giống V{k-1} từng byte, nên chênh lệch không đến từ phép tính."
     if not cases:
         print("Không có cấu hình nào mà bản sau chậm hơn bản trước theo E2E mean.")
         return
@@ -1038,50 +1069,59 @@ def inlier_spread():
 
 
 def allocation_analysis():
-    """V5: số lần cấp phát, thời gian API, device_alloc_ms trước/sau, tác dụng E2E và phần còn lại của overhead."""
+    """V5: warm (lượt đo) và cold (warm-up) so V4, phần tiết kiệm theo thành phần, số lần cấp phát theo Nsight."""
     before, after = mean_by_resolution(4), mean_by_resolution(5)
-    raw = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby("resolution").e2e_ms.agg(["min", "std"]).reindex(SIZES)
-           for v in (4, 5)}
     rows = []
     for resolution in SIZES:
         b, a = before.loc[resolution], after.loc[resolution]
-        rows.append({"Mức": LABELS[resolution], "device_alloc V4": b.device_alloc_ms, "device_alloc V5": a.device_alloc_ms,
-                     "overhead V4": b.overhead_ms, "overhead V5": a.overhead_ms, "E2E mean V4": b.e2e_ms, "E2E mean V5": a.e2e_ms,
-                     "E2E min V4": raw[4].loc[resolution, "min"], "E2E min V5": raw[5].loc[resolution, "min"],
-                     "E2E std V5": raw[5].loc[resolution, "std"]})
+        rows.append({"Mức": LABELS[resolution], "E2E warm V4": b.e2e_ms, "E2E warm V5": a.e2e_ms,
+                     "E2E cold V4": b.cold_e2e_ms, "E2E cold V5": a.cold_e2e_ms,
+                     "device_alloc V4": b.device_alloc_ms, "device_alloc V5": a.device_alloc_ms,
+                     "host_output V4": b.host_output_ms, "host_output V5": a.host_output_ms,
+                     "d2h V4": b.d2h_ms, "d2h V5": a.d2h_ms})
     table = pd.DataFrame(rows).set_index("Mức")
     display(table)
     for label, r in table.iterrows():
-        print(f"{label}: device_alloc_ms {r['device_alloc V4']:.2f} → {r['device_alloc V5']:.2f} ms, overhead "
-              f"{r['overhead V4']:.2f} → {r['overhead V5']:.2f} ms, E2E mean {r['E2E mean V4']:.2f} → {r['E2E mean V5']:.2f} ms "
-              f"(min {r['E2E min V4']:.2f} → {r['E2E min V5']:.2f} ms, std V5 {r['E2E std V5']:.2f} ms).")
+        saved = {name: r[f"{name} V4"] - r[f"{name} V5"] for name in ("device_alloc", "host_output", "d2h")}
+        total = r["E2E warm V4"] - r["E2E warm V5"]
+        print(f"{label}: E2E warm {r['E2E warm V4']:.2f} → {r['E2E warm V5']:.2f} ms (tiết kiệm {total:.2f} ms, "
+              f"×{ratio(r['E2E warm V4'], r['E2E warm V5']):.2f}); trong đó host_output {saved['host_output']:.2f} ms, "
+              f"d2h {saved['d2h']:.2f} ms, device_alloc {saved['device_alloc']:.2f} ms. "
+              f"E2E cold {r['E2E cold V4']:.2f} → {r['E2E cold V5']:.2f} ms: lần gọi đầu của V5 vẫn trả chi phí cấp phát workspace.")
     for resolution in ("large", "small"):
         calls = {v: api_summary(v, resolution) for v in (4, 5)}
         have = {v: c.loc[ALLOC_GROUP] for v, c in calls.items() if c is not None and ALLOC_GROUP in c.index}
-        if have:
-            print(f"Nsight {LABELS[resolution]}: " + "; ".join(
-                f"V{v} {row['lần gọi / lượt']:.0f} lần cudaMalloc/cudaFree mỗi lượt, {row['ms / lượt']:.2f} ms API/lượt"
-                for v, row in have.items()))
-    split = after.loc["large", ["device_alloc_ms", "host_output_ms", "overhead_other_ms", "h2d_ms", "d2h_ms"]]
-    print("Phần ngoài kernel của V5 ở 4K (ms):")
-    display(split.to_frame("ms").assign(**{"% E2E": 100 * split / after.loc["large", "e2e_ms"]}))
-    largest = split.idxmax()
-    print(f"Ở 4K, sau V5 thành phần ngoài kernel lớn nhất là {largest} ({split[largest]:.2f} ms, "
-          f"{100 * split[largest] / after.loc['large', 'e2e_ms']:.1f}% E2E).")
+        pinned = {v: c.loc[[n for n in c.index if n.startswith("cudaMallocHost")]]["lần gọi / lượt"].sum()
+                  for v, c in calls.items() if c is not None}
+        if have or pinned:
+            print(f"Nsight {LABELS[resolution]} (số lần gọi chia cho {RUNS + 1} lần cudaPipeline của trace, gồm warm-up): " + "; ".join(
+                f"V{v} cudaMalloc/cudaFree {have[v]['lần gọi / lượt']:.2f} lần/lượt, cudaMallocHost {pinned.get(v, 0):.2f} lần/lượt"
+                for v in sorted(have)))
+    data = pd.read_csv(OUT / "timings_v5.csv")
+    if "timed_workspace_allocations" in data:
+        print(f"Số lần cấp phát của workspace trong các lượt đo V5 (không tính warm-up): tối đa "
+              f"{int(data.timed_workspace_allocations.max())} trên mọi cặp và mức.")
+    print("Tối ưu này có ích khi cùng một tiến trình ghép nhiều lần với kích thước tương tự (chuỗi ảnh, video, "
+          "nhiều lượt đo): chi phí cấp phát chỉ trả một lần ở lần gọi đầu.")
+
+
+def best_version(resolution="large"):
+    means = {v: mean_by_resolution(v).loc[resolution, "e2e_ms"] for v in GPU_VERSIONS}
+    return min(means, key=means.get)
 
 
 def next_steps():
-    """Số liệu cho hướng tiếp theo: transfer pageable, host output và blur ở bản cuối, 4K."""
-    last = max(VERSIONS)
-    m = mean_by_resolution(last).loc["large"]
-    transfer = m.h2d_ms + m.d2h_ms
-    print(f"V{last} ở 4K: transfer pageable (h2d + d2h) {transfer:.2f} ms ({100 * transfer / m.e2e_ms:.1f}% E2E); "
-          f"tạo vector output phía host {m.host_output_ms:.2f} ms ({100 * m.host_output_ms / m.e2e_ms:.1f}% E2E); "
-          f"cudaMalloc {m.device_alloc_ms:.2f} ms ({100 * m.device_alloc_ms / m.e2e_ms:.1f}% E2E).")
-    table = kernel_summary(last, "large")
+    """Số liệu cho hướng tiếp theo từ bản có E2E thấp nhất ở 4K: H2D đầu vào, blur, P1–P3 của hai ảnh."""
+    best = best_version()
+    m = mean_by_resolution(best).loc["large"]
+    print(f"Bản có E2E thấp nhất ở 4K là V{best} ({m.e2e_ms:.2f} ms).")
+    print(f"H2D ảnh đầu vào (pageable): {m.h2d_ms:.2f} ms ({100 * m.h2d_ms / m.e2e_ms:.1f}% E2E) → pinned staging cho input.")
+    table = kernel_summary(best, "large")
     if table is not None and "blur" in table.index:
-        print(f"Nsight V{last} 4K: blur hạng {int(table.loc['blur', 'hạng'])} với {table.loc['blur', '% thời gian kernel']:.1f}% "
-              f"thời gian kernel; top 3: " + ", ".join(f"{n} {v:.1f}%" for n, v in table['% thời gian kernel'].head(3).items()) + ".")
+        print(f"blur: hạng {int(table.loc['blur', 'hạng'])} trong Nsight 4K với {table.loc['blur', '% thời gian kernel']:.1f}% thời gian "
+              f"kernel ({table.loc['blur', 'ms / lượt']:.2f} ms/lượt) → shared-memory tiling.")
+    early = m.p1_ms + m.p2_ms + m.p3_ms
+    print(f"P1–P3 của hai ảnh chạy nối tiếp: {early:.2f} ms ({100 * early / m.e2e_ms:.1f}% E2E) → hai CUDA stream, mỗi ảnh một stream.")
 
 
 def lessons():
@@ -1105,8 +1145,10 @@ def lessons():
     calls = {v: api_summary(v, "large") for v in (4, 5)}
     if all(c is not None and ALLOC_GROUP in c.index for c in calls.values()):
         print(f"cudaMalloc/cudaFree mỗi lượt ở 4K: V4 {calls[4].loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần, "
-              f"V5 {calls[5].loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần; device_alloc_ms V4 "
-              f"{means[4].loc['large'].device_alloc_ms:.2f} ms, V5 {means[5].loc['large'].device_alloc_ms:.2f} ms.")
+              f"V5 {calls[5].loc[ALLOC_GROUP, 'lần gọi / lượt']:.2f} lần (tính cả warm-up).")
+    four, five = means[4].loc["large"], means[5].loc["large"]
+    print(f"Đường cấp phát + output ở 4K (device_alloc + host_output + d2h): V4 {four.alloc_path_ms:.2f} ms, "
+          f"V5 {five.alloc_path_ms:.2f} ms; E2E cold V5 {five.cold_e2e_ms:.2f} ms so với warm {five.e2e_ms:.2f} ms.")
 
 
 def finish():

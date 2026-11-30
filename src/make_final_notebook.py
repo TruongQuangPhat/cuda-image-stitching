@@ -113,7 +113,7 @@ So với Midterm, V0 Final thêm blur preprocessing, dùng sampling theo hypothe
 
 ### Kiểm tra tính đúng
 
-Mỗi bản GPU được so với V0 trên cùng input, cùng binary và cùng phiên đo. Hash grayscale và từng octave, tọa độ/octave keypoint, chỉ số cặp khớp, các count và hypothesis RANSAC được chọn phải bằng nhau. Chênh response tối đa 10⁻⁷, góc 10⁻⁵ rad, descriptor khác tối đa 0,1% số bit, projection CPU–GPU tối đa 1 px, kích thước canvas bằng nhau và MAE RGB tối đa 1 mức trong [0,255]. Với ảnh synthetic có H chuẩn, cả CPU và GPU phải đạt sai số holdout dưới 6 px. V5 chỉ đổi nơi lấy bộ nhớ nên phải giống hệt V4 từng byte (pixel panorama, H, counts và toàn bộ trace).
+Mỗi bản GPU được so với V0 trên cùng input, cùng binary và cùng phiên đo. Hash grayscale và từng octave, tọa độ/octave keypoint, chỉ số cặp khớp và các count phải bằng nhau. Chênh response tối đa 10⁻⁷, góc 10⁻⁵ rad, descriptor khác tối đa 0,1% số bit, projection CPU–GPU tối đa 1 px, kích thước canvas bằng nhau và MAE RGB tối đa 1 mức trong [0,255]. Với ảnh synthetic có H chuẩn, cả CPU và GPU phải đạt sai số holdout dưới 6 px. V5 chỉ đổi nơi lấy bộ nhớ và V6 chỉ đổi cách chia việc của describe, nên mỗi bản phải giống hệt bản trước từng byte (pixel panorama, H, counts và toàn bộ trace). Cột `model_equal` (hypothesis RANSAC được chọn trùng V0) là cột thông tin: trên ảnh tổng hợp lý tưởng, khác biệt dấu phẩy động CPU/GPU đổi hypothesis được chọn, kể cả ở V1 dùng `selectModel` tuần tự như V0, trong khi panorama vẫn giống V0.
 """)
 run_cell("correctness", "Kiểm tra hình học và CPU–GPU", "report.correctness()")
 md("""
@@ -121,7 +121,7 @@ md("""
 
 `src/pipeline.cpp::sequential()` gọi các module C++ của nhóm và các primitive trong `geometry.h`. Hai ảnh được xử lý lần lượt trên một luồng CPU. P2 bao gồm xây pyramid; P3 bao gồm blur cho descriptor; P5 kiểm tra canvas khi chọn refinement; P6 thực hiện warping và blending.
 
-Mỗi cấu hình có một warm-up và nhiều lượt đo trong cùng tiến trình (số lượt in ở cell Thiết lập). CPU dùng `std::chrono::high_resolution_clock`; GPU dùng CUDA events cho từng stage và transfer. E2E bắt đầu với RGB đã decode sẵn, gồm cấp phát workspace và output về host, loại disk load/save và diagnostic trace. Workspace teardown sau khi output đã sẵn sàng không tính vào E2E. `kernel_ms` là tổng khoảng device events của các stage, gồm cả dispatch/Thrust gaps; `overhead_ms = e2e_ms − kernel_ms − h2d_ms − d2h_ms` là phần E2E nằm ngoài mọi stage và transfer. Trace Nsight cho duration thuần của từng kernel và CUDA API.
+Mỗi cấu hình có một warm-up và nhiều lượt đo trong cùng tiến trình (số lượt in ở cell Thiết lập). CPU dùng `std::chrono::high_resolution_clock`; GPU dùng CUDA events cho từng stage và transfer. E2E bắt đầu với RGB đã decode sẵn và kết thúc khi toàn bộ panorama đã nằm trong bộ nhớ host; gồm cấp phát workspace của lượt đó, loại disk load/save và diagnostic trace. Từ V5, panorama về thẳng buffer pinned của workspace; bản sao sang cấu trúc kết quả để ghi file nằm sau mốc E2E, giống việc ghi đĩa vốn bị loại ở mọi bản. Workspace teardown sau khi output đã sẵn sàng không tính vào E2E. Mỗi cấu hình còn ghi `cold_e2e_ms`, E2E của lần warm-up, để so lần gọi đầu với các lượt đo. `kernel_ms` là tổng khoảng device events của các stage, gồm cả dispatch/Thrust gaps; `overhead_ms = e2e_ms − kernel_ms − h2d_ms − d2h_ms` là phần E2E nằm ngoài mọi stage và transfer, tách thành `device_alloc_ms` (mọi `cudaMalloc` của lượt), `host_output_ms` (chuẩn bị buffer panorama phía host) và phần còn lại. Trace Nsight cho duration thuần của từng kernel và CUDA API.
 
 Mỗi dòng kết quả ghi tên GPU; V0 chạy trên cùng host/session với các bản GPU. Notebook giữ raw từng lượt, mean, minimum và standard deviation.
 """)
@@ -175,11 +175,11 @@ SECTIONS = {
 **Cài đặt.** `renderFp32()` và `sampleF()` giữ inverse warp, bilinear, làm tròn màu và feather theo khoảng cách tới biên, tính bằng `float`. Chỉ vài pixel ở ngưỡng làm tròn lệch một mức, được kiểm bằng MAE so với V0.
 """),
     5: ("""
-**Bottleneck.** Sau khi các kernel lớn đã nhỏ, phần E2E ngoài kernel nổi lên. Mỗi lần gọi `cudaPipeline()` tạo từng `Buffer` bằng một `cudaMalloc` riêng, và mỗi `thrust::sort` trong P2 tự `cudaMalloc`/`cudaFree` bộ nhớ tạm; `cudaFree` đồng bộ ngầm với device nên phần của sort nằm trong khoảng event của P2. Cell dưới in timing của V4 với `overhead_ms` tách thành `device_alloc_ms` (mọi `cudaMalloc` đo bằng đồng hồ host), `host_output_ms` và phần còn lại, top kernel và bảng `cuda_api_sum` của V4 (tỷ trọng thời gian và số lần gọi `cudaMalloc`/`cudaFree` mỗi lượt), và thứ hạng của cấp phát trong các CUDA API không phải lệnh chờ.
+**Bottleneck.** Sau khi các kernel lớn đã nhỏ, đường cấp phát và output phía host nổi lên: mỗi lần gọi `cudaPipeline()` tạo từng `Buffer` bằng một `cudaMalloc` riêng, cấp phát và khởi tạo 0 một vector panorama mới phía host, rồi chép panorama về vùng nhớ pageable đó. Cell dưới in bảng tách E2E của V4 (stage, h2d, d2h, `device_alloc_ms`, `host_output_ms`, phần còn lại), top kernel và `cuda_api_sum` của V4 (số lần gọi `cudaMalloc`/`cudaFree` mỗi lượt), và thứ hạng của tổng `device_alloc + host_output + d2h` so với từng kernel, h2d và từng stage.
 """, """
-**Ý tưởng.** Cấp phát một lần cho mọi workspace đã biết kích thước, và cho Thrust lấy bộ nhớ tạm từ một vùng có sẵn thay vì gọi `cudaMalloc`/`cudaFree` trong từng sort. Không đổi kernel hay phép tính nào, nên output giống hệt V4 từng byte.
+**Ý tưởng.** Cấp phát một lần, tái dùng ở mọi lần gọi sau: workspace bền giữ arena thiết bị, vùng tạm Thrust, buffer panorama trên thiết bị và buffer output phía host bằng bộ nhớ pinned. Các lượt sau không gọi `cudaMalloc`, `cudaMallocHost` hay `cudaFree` nào, không khởi tạo lại vector output, và D2H chép thẳng vào bộ nhớ pinned. Không đổi kernel hay phép tính nào, nên output giống hệt V4 từng byte.
 """, """
-**Cài đặt.** `Arena` cộng kích thước mọi buffer (làm tròn lên bội 256 byte, bằng alignment của `cudaMalloc`), gọi `cudaMalloc` đúng một lần và chia vùng bằng bump pointer; `Buffer` lấy từ arena không tự `cudaFree`. Ba lệnh sort nhận `thrust::cuda::par(allocator)`; `ThrustScratch` cấp bộ nhớ tạm từ cuối arena, chỉ lớn lên khi Thrust xin nhiều hơn và không bao giờ ghi tràn. Panorama vẫn cấp phát riêng sau P5 vì kích thước canvas chỉ biết khi đó. Arena được cấp phát bên trong E2E của từng lượt và giải phóng khi lượt kết thúc, nên phép đo không giữ bộ nhớ qua các lượt.
+**Cài đặt.** `Workspace` được tạo lười ở lần gọi đầu (warm-up). `arena()` giữ một `Arena` gồm vùng tạm Thrust ở đầu và các buffer kích thước biết trước carve lại bằng bump pointer ở mỗi lần gọi; `panorama()` và `host()` giữ buffer thiết bị và buffer `cudaMallocHost` theo dung lượng lớn nhất đã gặp. Kích thước bằng hoặc nhỏ hơn thì dùng lại; lớn hơn thì cấp phát lại đúng một lần và metrics ghi số lần cấp phát. E2E kết thúc khi panorama đã nằm trong buffer pinned, cùng mốc với V1–V4; bản sao sang `PipelineResult` để ghi file nằm sau mốc E2E. `releaseCudaWorkspace()` giải phóng workspace sau toàn bộ lượt đo, khi CUDA context còn sống. Ảnh đầu vào vẫn H2D từ bộ nhớ pageable như V4.
 """),
     6: ("""
 **Bottleneck.** `describe` dùng một thread cho mỗi keypoint: thread đó cộng moment trên patch tròn bán kính 15 (khoảng 700 pixel) rồi làm 256 phép so sánh BRIEF, mỗi phép bốn `lroundf` và hai lần đọc ảnh. Số keypoint bị chặn bởi quota nên P3 gần như không giảm theo độ phân giải, và với chỉ vài nghìn thread GPU bị lấp rất thưa. Cell dưới in timing của V5, top kernel Nsight của V5 ở 720p và 4K, và thứ hạng của `describe`.
@@ -207,13 +207,14 @@ for k, (bottleneck, idea, install) in SECTIONS.items():
     md(install)
     run_cell(f"impl_v{k}", f"Mã chính V{k}", f"report.implementation({k})")
     md(f"**Kết quả.** Cell dưới đo V{k} trên mọi cặp và mức, so từng output với V0"
-       + (f" và với V{k - 1} từng byte" if k in (5, 6) else "") + f", rồi chạy Nsight cho V{k} để mục sau dùng làm bằng chứng.")
+       + (f" và với V{k - 1} từng byte" if k in (5, 6) else "") + f", rồi chạy Nsight cho V{k} để mục sau dùng làm bằng chứng."
+       + (" Bảng tổng hợp có cả E2E của lượt đo (warm) và `cold_e2e_ms` của warm-up." if k == 5 else ""))
     run_cell(f"v{k}", f"Đo, kiểm chứng và profile V{k}", f"report.measure({k})")
     md(f"**Phân tích.** Câu kết luận dưới đây sinh từ số đo: speedup của stage mục tiêu, speedup E2E so V{k - 1} và V0 theo từng độ phân giải, và mức tăng tối đa theo Amdahl tính từ tỷ trọng đã đo.")
     run_cell(f"analysis_v{k}", ANALYSIS[k], f"report.optimization_analysis({k})")
     if k == 5:
-        md("Bảng dưới tách tác dụng của arena: số lần và thời gian `cudaMalloc`/`cudaFree` theo Nsight, `device_alloc_ms` theo đồng hồ host, E2E mean/min theo từng mức, và các thành phần ngoài kernel còn lại của V5 ở 4K.")
-        run_cell("allocation_v5", "Cấp phát trước và sau arena", "report.allocation_analysis()")
+        md("Cell dưới so V4 với V5 theo E2E warm (lượt đo) và cold (warm-up) ở từng mức, tách phần tiết kiệm đến từ `host_output_ms`, `d2h_ms` và `device_alloc_ms`, và in số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt theo Nsight. Trace Nsight gồm cả warm-up, nên lần cấp phát duy nhất của V5 xuất hiện ở đó; các lượt đo không cấp phát.")
+        run_cell("allocation_v5", "Workspace bền: warm, cold và phần tiết kiệm", "report.allocation_analysis()")
 
 md("""
 ## 7. So sánh cuối cùng
@@ -247,7 +248,7 @@ md("""
 1. Thứ tự tối ưu theo profiling: mỗi bản nhắm thành phần đứng đầu trong trace của bản trước, và cell xếp hạng ở mỗi mục kiểm tra lại giả định này trên dữ liệu thật.
 2. FP64 là cái bẫy trên GPU phổ thông: Harris bằng tổng số nguyên chính xác và render FP32 cho lợi lớn hơn mọi thay đổi mapping thread mà không đổi kết quả.
 3. Kernel lấp GPU thưa: `describe` và `selectModel<<<1,1>>>` có số thread cố định, không tăng theo độ phân giải, nên chúng nổi lên ở ảnh nhỏ khi các kernel theo pixel đã nhanh; chia việc theo warp/block giải quyết điều này mà không đổi kết quả.
-4. Cấp phát: gom `cudaMalloc` giảm mạnh số lần gọi API; phần đo được ngoài kernel cho biết mức lợi thực tế trên E2E.
+4. Cấp phát và output: khi kernel đã nhanh, việc cấp phát và khởi tạo output phía host trong mỗi lần gọi chiếm phần lớn E2E; workspace bền với buffer pinned loại phần này khỏi mọi lần gọi sau lần đầu.
 
 Số liệu cho các bài học trên:
 """)
@@ -255,7 +256,7 @@ run_cell("lessons", "Số liệu kết luận", "report.lessons()")
 md("""
 **Hạn chế.** Homography chỉ đúng khi cảnh gần phẳng hoặc máy xoay quanh tâm quang học; parallax từ dịch chuyển máy hoặc vật ở nhiều độ sâu gây bóng đôi. Hai site panorama gần tịnh tiến nên dễ hơn hai lần chụp riêng; ảnh gốc nhỏ hơn 4K nên mức 4K là ảnh phóng. Feather không xử lý vật chuyển động giữa hai lần chụp.
 
-**Hướng tiếp theo.** Cell dưới cho các phần còn lại lớn nhất của bản cuối ở 4K. Transfer dùng bộ nhớ pageable nên pinned memory (và tái dùng buffer output phía host thay vì cấp phát, khởi tạo vector mới mỗi lượt) nhắm trực tiếp vào hai phần ngoài kernel; blur có mặt ở P1, P2 và P3 nên shared-memory tiling cho blur, rồi FAST và Harris, nhắm phần kernel. CUDA streams cho hai ảnh ở P1–P3 chồng được các phần này lên nhau.
+**Hướng tiếp theo.** Cell dưới lấy số đo của bản có E2E thấp nhất ở 4K. Ảnh đầu vào vẫn H2D từ bộ nhớ pageable, nên pinned staging cho input nhắm phần transfer còn lại; blur là kernel lớn ở 4K và có mặt ở P1, P2, P3, nên shared-memory tiling cho blur nhắm phần kernel; P1–P3 của hai ảnh độc lập nhau, nên hai CUDA stream chồng được chúng lên nhau.
 
 """)
 run_cell("next_steps", "Số liệu cho hướng tiếp theo", "report.next_steps()")

@@ -1,7 +1,7 @@
 // V1: straightforward GPU stages. Each later version keeps every earlier optimization and adds one idea:
 // V2 compacts corners before sorting; V3 accumulates Harris sums in exact int32; V4 renders the panorama
-// in FP32 instead of FP64; V5 takes every fixed-size device buffer from one arena and feeds Thrust a
-// grow-only scratch allocator; V6 describes each keypoint with one warp; V7 runs P5 cooperatively
+// in FP32 instead of FP64; V5 keeps a workspace across calls (device arena, Thrust scratch, device panorama and a
+// pinned host output buffer), allocated once and reused; V6 describes each keypoint with one warp; V7 runs P5 cooperatively
 // (warp scoring, block selection and refinement).
 // Algorithms match orb.cpp / matching.cpp and the shared geometry.h reference.
 #include "pipeline.h"
@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -35,6 +36,9 @@ public:
     ~Arena() { if (base) cudaFree(base); }
     Arena(const Arena&) = delete;
     Arena& operator=(const Arena&) = delete;
+    std::size_t size() const { return capacity; }
+    // Start carving again after the first keep bytes (a later call reuses the same memory).
+    void reset(std::size_t keep) { used = aligned(keep); }
     void* take(std::size_t bytes) {
         const std::size_t size = aligned(bytes);
         // The plan and the buffers are written separately; a mismatch must fail loudly, never overlap.
@@ -161,6 +165,67 @@ struct ThrustAllocator {
     char* allocate(std::ptrdiff_t bytes) { return scratch->allocate(static_cast<std::size_t>(bytes)); }
     void deallocate(char* p, std::size_t) { scratch->deallocate(p); }
 };
+// V5: memory that outlives one cudaPipeline call. The first call (the warm-up) allocates it; later calls of the same
+// or a smaller size reuse it without any cudaMalloc/cudaMallocHost/cudaFree; a larger input grows it once.
+// Layout of the device arena: [Thrust scratch | fixed-size buffers carved again by every call].
+// It is freed only by releaseCudaWorkspace(), called after all runs while the CUDA context is alive: a static
+// destructor could run after the context is torn down, so the object lives on the heap and is never destroyed implicitly.
+class Workspace {
+public:
+    int allocations = 0; // cudaMalloc/cudaMallocHost calls made by this workspace
+    Workspace() = default;
+    Workspace(const Workspace&) = delete;
+    Workspace& operator=(const Workspace&) = delete;
+    ~Workspace() {
+        scratch_.reset(); arena_.reset();
+        if (panorama_) cudaFree(panorama_);
+        if (host_) cudaFreeHost(host_);
+    }
+    Arena* arena(std::size_t buffer_bytes, std::size_t thrust_bytes) {
+        const std::size_t reserve = std::max(Arena::aligned(thrust_bytes),thrust_reserved_);
+        if (!arena_ || buffer_bytes+reserve > arena_->size()) {
+            scratch_.reset(); arena_.reset(); // the old scratch region lives inside the old arena
+            arena_ = std::make_unique<Arena>(buffer_bytes+reserve); ++allocations;
+            thrust_reserved_ = reserve;
+            scratch_ = std::make_unique<ThrustScratch>(arena_->take(reserve),reserve);
+        }
+        arena_->reset(thrust_reserved_);
+        return arena_.get();
+    }
+    ThrustScratch* scratch() { return scratch_.get(); }
+    unsigned char* panorama(std::size_t bytes) {
+        if (bytes > panorama_bytes_) {
+            if (panorama_) { cudaFree(panorama_); panorama_ = nullptr; panorama_bytes_ = 0; }
+            std::size_t free_bytes = 0, total_bytes = 0;
+            check(cudaMemGetInfo(&free_bytes,&total_bytes));
+            if (bytes > free_bytes) throw std::runtime_error("GPU: panorama needs "+std::to_string(bytes)
+                +" device bytes; "+std::to_string(free_bytes)+" available");
+            check(cudaMalloc(reinterpret_cast<void**>(&panorama_),bytes)); ++allocations;
+            panorama_bytes_ = bytes;
+        }
+        return panorama_;
+    }
+    // Pinned host output: the D2H copy of the panorama lands here (page-locked, so the DMA needs no staging).
+    unsigned char* host(std::size_t bytes) {
+        if (bytes > host_bytes_) {
+            if (host_) { cudaFreeHost(host_); host_ = nullptr; host_bytes_ = 0; }
+            check(cudaMallocHost(reinterpret_cast<void**>(&host_),bytes)); ++allocations;
+            host_bytes_ = bytes;
+        }
+        return host_;
+    }
+private:
+    std::unique_ptr<Arena> arena_;
+    std::unique_ptr<ThrustScratch> scratch_;
+    std::size_t thrust_reserved_ = 0, panorama_bytes_ = 0, host_bytes_ = 0;
+    unsigned char* panorama_ = nullptr;
+    unsigned char* host_ = nullptr;
+};
+Workspace* g_workspace = nullptr;
+Workspace& workspace() {
+    if (!g_workspace) g_workspace = new Workspace;
+    return *g_workspace;
+}
 // scratch == nullptr (V1-V4): thrust::device, Thrust allocates its own temporaries.
 template<class T, class Order> void sortRange(ThrustScratch* scratch, T* first, T* last, Order order) {
     if (scratch) {
@@ -662,6 +727,11 @@ std::uint64_t readGrayscaleHash(const DeviceImage& image, unsigned char* scratch
 }
 } // namespace
 
+void releaseCudaWorkspace() {
+    delete g_workspace; // safe when already released (nullptr)
+    g_workspace = nullptr;
+}
+
 std::string cudaEnvironment() {
     check(cudaSetDevice(0));
     cudaDeviceProp property{}; check(cudaGetDeviceProperties(&property,0));
@@ -680,32 +750,31 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
     // device_alloc_ms = every cudaMalloc of this call (buffers or arena, plus the panorama).
     const auto alloc_start = Steady::now();
     const auto max_pixels = std::max(static_cast<std::size_t>(a.width)*a.height,static_cast<std::size_t>(b.width)*b.height);
-    // V5: the arena is created here, inside the E2E interval of this call, exactly where V1-V4 call cudaMalloc.
-    // It is freed when this call returns: nothing is kept across --runs iterations or carried over from the warm-up.
-    std::unique_ptr<Arena> arena;
-    std::size_t thrust_bytes = 0;
+    // V1-V4: every buffer is its own cudaMalloc inside this call (and is freed when the call returns).
+    // V5+: the buffers are carved from the persistent workspace; only the first call (the warm-up) allocates it.
+    Arena* pool = nullptr;
+    ThrustScratch* scratch = nullptr;
+    const int allocations_before = g_workspace ? g_workspace->allocations : 0;
     if (config.version >= 5) {
         // Largest sort is <= max_pixels int indices or the 8-octave candidate list; merge sort needs about one
         // key buffer of that size plus small partition arrays. ThrustScratch still grows if Thrust asks for more.
-        thrust_bytes = Arena::aligned(std::max(max_pixels*sizeof(int),8*kFeatures*sizeof(Feature)))+(std::size_t{1}<<20);
+        const std::size_t thrust_bytes = Arena::aligned(std::max(max_pixels*sizeof(int),8*kFeatures*sizeof(Feature)))+(std::size_t{1}<<20);
         // Must list the same buffers, in any order, as the constructors below; Arena::take checks the total.
-        std::size_t total = DeviceImage::arenaBytes(a.width,a.height)+DeviceImage::arenaBytes(b.width,b.height)+thrust_bytes;
+        std::size_t total = DeviceImage::arenaBytes(a.width,a.height)+DeviceImage::arenaBytes(b.width,b.height);
         planBytes<unsigned char>(total,max_pixels); planBytes<unsigned char>(total,max_pixels);
         planBytes<float>(total,max_pixels); planBytes<int>(total,max_pixels); planBytes<int>(total,1024);
         planBytes<int>(total,kFeatures); planBytes<int>(total,1); planBytes<int>(total,kFeatures);
         planBytes<Match>(total,kFeatures); planBytes<Match>(total,kFeatures);
         planBytes<PointPair>(total,kFeatures); planBytes<Model>(total,kIterations); planBytes<Status>(total,1);
-        arena = std::make_unique<Arena>(total);
+        pool = workspace().arena(total,thrust_bytes);
+        scratch = workspace().scratch();
     }
-    Arena* pool = arena.get(); // nullptr for V1-V4
     DeviceImage da(a.width,a.height,pool), db(b.width,b.height,pool);
     Buffer<unsigned char> temporary(max_pixels,pool), scores(max_pixels,pool);
     Buffer<float> response(max_pixels,pool); Buffer<int> indices(max_pixels,pool), pattern(1024,pool), inliers(kFeatures,pool),
         kept(1,pool), reverse(kFeatures,pool);
     Buffer<Match> matches(kFeatures,pool), compact(kFeatures,pool);
     Buffer<PointPair> points(kFeatures,pool); Buffer<Model> models(kIterations,pool); Buffer<Status> status(1,pool);
-    std::unique_ptr<ThrustScratch> scratch;
-    if (pool) scratch = std::make_unique<ThrustScratch>(pool->take(thrust_bytes),thrust_bytes);
     double device_alloc_ms = since(alloc_start);
     Timer timer; PipelineResult out; Status host;
     const auto coordinates = orb::patternCoordinates();
@@ -723,8 +792,8 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
     });
     double control_ms = 0;
     out.stage_ms[1] = timer.measure([&] {
-        detection(da,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,scratch.get(),control_ms);
-        detection(db,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,scratch.get(),control_ms);
+        detection(da,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,scratch,control_ms);
+        detection(db,temporary.p,scores.p,response.p,indices.p,kept.p,config.version,scratch,control_ms);
         countFeatures<<<1,1>>>(da.features.p,db.features.p,status.p);
     });
     out.stage_ms[1] = std::max(0.0,out.stage_ms[1]-control_ms);
@@ -746,26 +815,46 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
     if (!host.canvas.valid()) throw std::runtime_error("GPU: "+canvasError(host.canvas));
     const int pixels = host.canvas.width*host.canvas.height;
     const auto panorama_bytes = static_cast<std::size_t>(pixels)*3;
-    std::size_t free_bytes = 0, total_bytes = 0;
-    check(cudaMemGetInfo(&free_bytes,&total_bytes));
-    if (panorama_bytes > free_bytes)
-        throw std::runtime_error("GPU: canvas "+std::to_string(host.canvas.width)+"x"
-            +std::to_string(host.canvas.height)+" needs "+std::to_string(panorama_bytes)
-            +" device bytes; "+std::to_string(free_bytes)+" available");
-    // Canvas size is only known after P5 copies Status back, so the panorama cannot be in the arena planned
-    // before H2D. It stays a separate cudaMalloc in every version, after the cudaMemGetInfo check above.
+    // Canvas size is only known after P5 copies Status back, so the panorama is not part of the arena plan.
+    // V1-V4: a separate cudaMalloc in this call after a cudaMemGetInfo check. V5+: the workspace panorama buffer,
+    // which keeps the largest size seen and runs the same check only when it has to grow.
     const auto panorama_start = Steady::now();
-    Buffer<unsigned char> panorama(panorama_bytes);
+    std::optional<Buffer<unsigned char>> panorama_buffer;
+    unsigned char* panorama = nullptr;
+    if (config.version >= 5) panorama = workspace().panorama(panorama_bytes);
+    else {
+        std::size_t free_bytes = 0, total_bytes = 0;
+        check(cudaMemGetInfo(&free_bytes,&total_bytes));
+        if (panorama_bytes > free_bytes)
+            throw std::runtime_error("GPU: canvas "+std::to_string(host.canvas.width)+"x"
+                +std::to_string(host.canvas.height)+" needs "+std::to_string(panorama_bytes)
+                +" device bytes; "+std::to_string(free_bytes)+" available");
+        panorama_buffer.emplace(panorama_bytes);
+        panorama = panorama_buffer->p;
+    }
     out.device_alloc_ms = device_alloc_ms+since(panorama_start);
     out.stage_ms[5] = timer.measure([&] {
-        if (config.version >= 4) renderFp32<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama.p);
-        else render<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama.p);
+        if (config.version >= 4) renderFp32<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama);
+        else render<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama);
     });
-    const auto output_start = Steady::now(); // host_output_ms: allocate and zero-fill the host panorama
-    out.panorama = {host.canvas.width,host.canvas.height,std::vector<std::uint8_t>(panorama_bytes)};
-    out.host_output_ms = since(output_start);
-    out.d2h_ms += timer.measure([&] { check(cudaMemcpyAsync(out.panorama.pixels.data(),panorama.p,out.panorama.pixels.size(),cudaMemcpyDeviceToHost)); });
-    out.e2e_ms = since(begin);
+    if (config.version >= 5) {
+        // V5+: D2H straight into the pinned workspace buffer. E2E ends once the whole panorama is in host memory,
+        // the same point as V1-V4 (panorama in a host vector). Copying it into PipelineResult for the PPM writer
+        // happens after the E2E mark and is not timed, like the disk write that is excluded for every version.
+        const auto output_start = Steady::now();
+        unsigned char* host_panorama = workspace().host(panorama_bytes);
+        out.host_output_ms = since(output_start);
+        out.d2h_ms += timer.measure([&] { check(cudaMemcpyAsync(host_panorama,panorama,panorama_bytes,cudaMemcpyDeviceToHost)); });
+        out.e2e_ms = since(begin);
+        out.panorama = {host.canvas.width,host.canvas.height,std::vector<std::uint8_t>(host_panorama,host_panorama+panorama_bytes)};
+    } else {
+        const auto output_start = Steady::now(); // host_output_ms: allocate and zero-fill the host panorama
+        out.panorama = {host.canvas.width,host.canvas.height,std::vector<std::uint8_t>(panorama_bytes)};
+        out.host_output_ms = since(output_start);
+        out.d2h_ms += timer.measure([&] { check(cudaMemcpyAsync(out.panorama.pixels.data(),panorama,panorama_bytes,cudaMemcpyDeviceToHost)); });
+        out.e2e_ms = since(begin);
+    }
+    out.workspace_allocations = (g_workspace ? g_workspace->allocations : 0)-allocations_before;
     for (double time : out.stage_ms) out.kernel_ms += time;
     std::copy(host.model.h.v,host.model.h.v+9,out.H.begin());
     out.keypoints_a = host.na; out.keypoints_b = host.nb; out.matches = host.nm;

@@ -56,7 +56,7 @@ Ràng buộc: ít nhất 4 cặp, cặp `standard` thuộc ít nhất 3 `site` k
 | V2 | Giữ V1; compaction corner hợp lệ trước sort |
 | V3 | Giữ V2; Harris (P2) cộng dồn bằng int32 chính xác thay FP64 |
 | V4 | Giữ V3; render panorama (P6) bằng FP32 thay FP64 |
-| V5 | Giữ V4; một `cudaMalloc` (arena) cho mọi workspace biết trước kích thước, allocator riêng cho bộ nhớ tạm của Thrust sort; output giống V4 từng byte |
+| V5 | Giữ V4; workspace bền qua các lần gọi: arena thiết bị, vùng tạm Thrust, buffer panorama và buffer output pinned (`cudaMallocHost`) cấp phát một lần ở lần gọi đầu, các lượt sau không cấp phát; output giống V4 từng byte |
 | V6 | Giữ V5; descriptor (P3) một warp mỗi keypoint: moment nguyên cộng theo warp, 256 phép so sánh chia cho 32 lane và gom bằng `__ballot_sync`; output giống V5 từng byte |
 | V7 | Giữ V6; P5 hợp tác: một warp chấm inlier mỗi hypothesis, một block chọn model và refine (thay `selectModel<<<1,1>>>`) |
 
@@ -133,7 +133,7 @@ python -c "import sys; sys.path.insert(0, 'src'); import final_support as r; r.r
 python src/check_final.py
 ```
 
-CLI dùng binary P6 RGB8, maxval=255. Helper tự giải mã JPEG/PNG của dataset và chuyển thành PPM trước timing. `--runs` mặc định 5, có một warm-up trong cùng tiến trình. `--trace trace.json` xuất fingerprint grayscale và pyramid, keypoint, descriptor và matches bên ngoài E2E. Cột timing gồm p1–p6, kernel, h2d, d2h, e2e và hai khoảng host trong E2E: `device_alloc_ms` (mọi `cudaMalloc` của lượt) và `host_output_ms` (cấp phát và khởi tạo vector panorama phía host; ở V0 nằm trong P6). Output gồm panorama và JSON chứa raw timings, H B→A, counts, hypothesis RANSAC được chọn (`ransac_iteration`) và GPU/runtime metadata. Helper lưu thêm `measurement.json` để kiểm tra source, binary, phiên đo, input và các đầu ra so sánh.
+CLI dùng binary P6 RGB8, maxval=255. Helper tự giải mã JPEG/PNG của dataset và chuyển thành PPM trước timing. `--runs` mặc định 5, có một warm-up trong cùng tiến trình. `--trace trace.json` xuất fingerprint grayscale và pyramid, keypoint, descriptor và matches bên ngoài E2E. Metrics ghi thêm `cold_e2e_ms` (E2E của lần warm-up) và số lần cấp phát của workspace V5+ trong warm-up và trong các lượt đo; workspace được giải phóng sau mọi lượt đo. Cột timing gồm p1–p6, kernel, h2d, d2h, e2e và hai khoảng host trong E2E: `device_alloc_ms` (mọi `cudaMalloc` của lượt) và `host_output_ms` (cấp phát và khởi tạo vector panorama phía host; ở V0 nằm trong P6). Output gồm panorama và JSON chứa raw timings, H B→A, counts, hypothesis RANSAC được chọn (`ransac_iteration`) và GPU/runtime metadata. Helper lưu thêm `measurement.json` để kiểm tra source, binary, phiên đo, input và các đầu ra so sánh.
 
 CPU clock là high_resolution_clock; GPU stage/transfer dùng CUDA events. E2E loại disk I/O, gồm allocation/work/output về host, không gồm teardown sau khi output sẵn sàng. `kernel_ms` là tổng khoảng events stage, gồm dispatch/Thrust gaps; Nsight trace mới tách duration từng kernel. Từ V2, scalar count transfer trong compaction được đo riêng vào d2h. Notebook dùng 10 lượt đo mỗi cấu hình. Bảng báo mean/min/std, speedup so V0 và bản trước; failure được lưu, không gán timing giả.
 

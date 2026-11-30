@@ -169,7 +169,10 @@ int runFinal(int argc, char** argv) {
 #endif
             return sequential(a,b,config);
         };
-        execute(); // Context initialization and one complete warm-up, same process.
+        // Context initialization and one complete warm-up, same process. Its E2E is reported as cold_e2e_ms;
+        // for V5+ this is the call that allocates the persistent workspace.
+        const PipelineResult cold = execute();
+        int timed_allocations = 0;
         std::vector<std::array<double,12>> rows;
         PipelineResult result;
         for (int run = 0; run < config.runs; ++run) {
@@ -178,7 +181,11 @@ int runFinal(int argc, char** argv) {
             rows.push_back({result.stage_ms[0],result.stage_ms[1],result.stage_ms[2],result.stage_ms[3],
                             result.stage_ms[4],result.stage_ms[5],result.kernel_ms,result.h2d_ms,result.d2h_ms,result.e2e_ms,
                             result.device_alloc_ms,result.host_output_ms});
+            timed_allocations += result.workspace_allocations;
         }
+#ifdef STITCHING_CUDA
+        releaseCudaWorkspace();
+#endif
         io::writePpm(argv[3],result.panorama);
         if (!trace_path.empty()) trace(trace_path,result);
         std::ofstream out(metrics);
@@ -200,12 +207,19 @@ int runFinal(int argc, char** argv) {
         }
         double mean = 0, minimum = rows[0][9];
         for (const auto& row : rows) { mean += row[9]/rows.size(); minimum = std::min(minimum,row[9]); }
-        out << "],\"e2e_mean_ms\":" << mean << ",\"e2e_min_ms\":" << minimum << "}\n";
+        out << "],\"e2e_mean_ms\":" << mean << ",\"e2e_min_ms\":" << minimum << ",\"cold_e2e_ms\":" << cold.e2e_ms
+            << ",\"cold_workspace_allocations\":" << cold.workspace_allocations
+            << ",\"timed_workspace_allocations\":" << timed_allocations << "}\n";
         out.close(); if (!out) throw std::runtime_error("Failed writing metrics");
         std::cout << "V" << config.version << ": " << result.panorama.width << 'x' << result.panorama.height
                   << ", " << result.inliers << '/' << result.matches << " inliers, E2E mean " << mean
                   << " ms, min " << minimum << " ms; " << environment << '\n';
         return 0;
-    } catch (const std::exception& e) { std::cerr << "stitch failed: " << e.what() << '\n'; return 1; }
+    } catch (const std::exception& e) {
+#ifdef STITCHING_CUDA
+        releaseCudaWorkspace();
+#endif
+        std::cerr << "stitch failed: " << e.what() << '\n'; return 1;
+    }
 }
 } // namespace stitching
