@@ -58,6 +58,13 @@ PROFILE_SIZES = {v: ("large", "small") if v >= 5 else ("large",) for v in GPU_VE
 # output giống hệt bản trước từng byte.
 IDENTICAL_TO = {5: 4, 6: 5}
 RUNS = 10
+# Ngưỡng RANSAC = THRESHOLD_PX × width / REFERENCE_WIDTH (params::kThresholdPx là mặc định của CLI).
+THRESHOLD_PX = 3.0
+REFERENCE_WIDTH = 800
+
+
+def threshold(width):
+    return THRESHOLD_PX * width / REFERENCE_WIDTH
 DATASET_ZIP = "Group09_Dataset.zip"
 # Dataset của nhóm trên GitHub Release `final`; đổi dataset thì thay URL và SHA-256 này.
 DATASET_URL = "https://github.com/TruongQuangPhat/cuda-image-stitching/releases/download/final/Group09_Dataset.zip"
@@ -116,8 +123,8 @@ class Runner:
 
     def build(self, gpu=True):
         (self.root / "build").mkdir(exist_ok=True)
-        files = ["main.cu", "pipeline.cpp", "stb_impl.cpp", "v0_stitching.cpp", "orb.cpp", "matching.cpp",
-                 "homography.cpp", "warping.cpp", "blending.cpp"]
+        # Final translation units only; homography/warping/blending/v0_stitching belong to the Midterm build.
+        files = ["main.cu", "pipeline.cpp", "stb_impl.cpp", "orb.cpp", "matching.cpp"]
         flags = ["-std=c++17", "-O2", "-Isrc", "-DSTITCHING_FINAL", "-DSTITCHING_NO_MAIN"]
         if gpu:
             compiler = os.environ.get("STITCH_NVCC", "nvcc")
@@ -280,7 +287,7 @@ def prepare_dataset():
         archive, origin = download_dataset(), "release"
     if archive is not None:
         if (folder / "final").is_dir():
-            shutil.rmtree(folder / "final")  # bản resize cũ có thể thuộc dataset khác
+            shutil.rmtree(folder / "final")  # bỏ bản resize của dataset trước
         extract(archive, ROOT)
     else:
         origin = "dataset/ có sẵn"
@@ -289,7 +296,7 @@ def prepare_dataset():
     dataset_sha256 = digest(archive) if archive is not None else None
     print(f"Dataset: {origin}" + (f" ({archive.name}, SHA-256 {dataset_sha256})" if archive is not None else ""))
     pairs = pd.read_csv(manifest, keep_default_na=False)
-    required = {"pair_id", "site", "pair_type", "a", "b", "temporary", "source"}
+    required = {"pair_id", "site", "pair_type", "a", "b", "source"}
     if not required.issubset(pairs.columns):
         raise ValueError("pairs.csv cần các cột: " + ", ".join(sorted(required)))
     assert not pairs.pair_id.duplicated().any() and len(pairs) >= 4
@@ -300,9 +307,6 @@ def prepare_dataset():
     for pair in pairs.itertuples():
         if not pair.pair_id or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in pair.pair_id):
             raise ValueError("pair_id chỉ dùng chữ, số, _ hoặc -")
-        flag = str(pair.temporary).lower()
-        if flag not in ("true", "false", "1", "0", "yes", "no"):
-            raise ValueError("temporary phải là true/false")
         images = []
         hashes = []
         for name in (pair.a, pair.b):
@@ -382,7 +386,7 @@ def compare(reference_folder, candidate_folder, width, truth=None):
     reference_folder, candidate_folder = Path(reference_folder), Path(candidate_folder)
     ref, a, ref_run = checked_trace(reference_folder)
     cur, b, cur_run = checked_trace(candidate_folder)
-    # Số lượt đo không đổi output nên không bắt buộc bằng nhau.
+    # Số lượt đo không đổi output; không bắt buộc bằng nhau.
     same = ("inputs", "threshold_px", "gpu", "source_sha256", "binary_sha256", "session")
     if (ref["version"] != 0 or cur["version"] not in GPU_VERSIONS
             or any(ref_run[key] != cur_run[key] for key in same)
@@ -521,7 +525,7 @@ def measure(version):
     for row in inputs.itertuples():
         folder = OUT / row.pair_id / row.resolution / f"v{version}"
         try:
-            result = runner.pair(ROOT / row.a, ROOT / row.b, folder, version, threshold=3.0 * row.width / 800, trace=True)
+            result = runner.pair(ROOT / row.a, ROOT / row.b, folder, version, threshold=threshold(row.width), trace=True)
             for i, values in enumerate(result["timings"], 1):
                 records.append({"session": SESSION, "pair_id": row.pair_id, "resolution": row.resolution,
                                 "version": version, "run": i, "gpu": result["environment"]["gpu"],
@@ -574,7 +578,7 @@ def with_overhead(data):
 
     overhead_ms = e2e − tổng stage − h2d − d2h (với GPU tổng stage chính là kernel_ms). device_alloc_ms và
     host_output_ms đo bằng đồng hồ host trong cudaPipeline; overhead_other_ms là phần còn lại (launch, chờ, host work).
-    V0 tạo vector panorama bên trong P6 nên host_output_ms của V0 đã nằm trong p6_ms và không tách lại.
+    V0 tạo vector panorama bên trong P6; host_output_ms của V0 đã nằm trong p6_ms và không tách lại.
     """
     data = data.copy()
     for column in ("device_alloc_ms", "host_output_ms"):
@@ -625,7 +629,7 @@ def nsys_profile(version, row, tool):
     command = [NSYS, "profile", "--force-overwrite=true", "--trace=cuda,nvtx,osrt", "--output",
                relative(stem), "./build/stitch", relative(ROOT / row.a), relative(ROOT / row.b),
                relative(stem.with_suffix(".ppm")), "--version", str(version), "--runs", str(RUNS),
-               "--threshold", str(3 * row.width / 800)]
+               "--threshold", str(threshold(row.width))]
     run = {"version": version, "resolution": row.resolution, "pair_id": row.pair_id, "command": command, "success": False}
     stats = target / f"v{version}_{row.resolution}_stats.txt"
     stats.unlink(missing_ok=True)
@@ -860,13 +864,46 @@ def code_html(source):
             '<code style="background:transparent;color:inherit">' + escape(source) + '</code></pre>')
 
 
-def version(number):
-    implementation(number)
-    measure(number)
-
-
 def ratio(a, b):
     return a / b if b else math.nan
+
+
+def stage_summary(version=0):
+    """Thời gian từng stage theo độ phân giải, stage chi phối và panorama của cặp chuẩn đầu tiên ở 1080p."""
+    mean = mean_by_resolution(version)
+    display(mean[[*STAGES, "e2e_ms"]])
+    for resolution in SIZES:
+        if resolution not in mean.dropna(subset=["e2e_ms"]).index:
+            continue
+        row = mean.loc[resolution]
+        top = row[STAGES].idxmax()
+        print(f"V{version} ở {LABELS[resolution]}: E2E {row.e2e_ms:.2f} ms; stage chi phối là {top} với {row[top]:.2f} ms "
+              f"({100 * row[top] / row.e2e_ms:.1f}% E2E).")
+    from notebook_support import show_images
+    inputs = pd.read_csv(OUT / "inputs.csv")
+    first = inputs[(inputs.pair_type == "standard") & (inputs.resolution == "medium")]
+    if not first.empty:
+        row = next(first.itertuples())
+        image = OUT / row.pair_id / row.resolution / f"v{version}/panorama.png"
+        if image.exists():
+            show_images(f"V{version} — {row.pair_id}, {LABELS[row.resolution]}",
+                        [("Ảnh A", ROOT / row.a), ("Ảnh B", ROOT / row.b), (f"Panorama V{version}", image)])
+
+
+def speedup(version):
+    """E2E và thời gian từng stage của một version so với V0 và bản trước, ở mọi độ phân giải."""
+    current, base, previous = mean_by_resolution(version), mean_by_resolution(0), mean_by_resolution(version - 1)
+    table = pd.DataFrame({"E2E V0": base.e2e_ms, f"E2E V{version - 1}": previous.e2e_ms, f"E2E V{version}": current.e2e_ms,
+                          "Speedup so V0": base.e2e_ms / current.e2e_ms,
+                          f"Speedup so V{version - 1}": previous.e2e_ms / current.e2e_ms})
+    table.index = [LABELS[r] for r in table.index]
+    display(table)
+    stages = (base[STAGES] / current[STAGES]).rename(columns=lambda c: f"{c} ×")
+    stages.index = [LABELS[r] for r in stages.index]
+    print(f"Speedup từng stage của V{version} so V0:")
+    display(stages)
+    for label, row in table.dropna().iterrows():
+        print(f"{label}: V{version} chạy E2E {row[f'E2E V{version}']:.2f} ms, nhanh hơn V0 ×{row['Speedup so V0']:.1f}.")
 
 
 def optimization_analysis(k):
@@ -893,7 +930,7 @@ def optimization_analysis(k):
         moved = others.abs().idxmax()
         verb = "giảm" if after[stage] < before[stage] else "tăng"
         sentence = (f"{LABELS[resolution]}: {stage} {verb} từ {before[stage]:.2f} ms còn {after[stage]:.2f} ms (×{s:.2f}). "
-                    f"Ở V{prev} stage này chiếm {100 * f:.1f}% E2E, nên theo Amdahl E2E nhanh hơn tối đa ×{limit:.2f}; "
+                    f"Ở V{prev} stage này chiếm {100 * f:.1f}% E2E; theo Amdahl E2E nhanh hơn tối đa ×{limit:.2f}; "
                     f"với speedup stage đo được, dự đoán ×{predicted:.2f}. Đo được ×{measured:.2f} so V{prev} và ×{versus0:.2f} so V0.")
         if measured < 0.95 * predicted:
             sentence += f" E2E thấp hơn dự đoán; phần ngoài stage mục tiêu đổi nhiều nhất là {moved} ({others[moved]:+.2f} ms)."
@@ -976,19 +1013,19 @@ def noise():
         real = b["min"] > a["min"]
         same = identical_output(pair, resolution, k)
         cases.append({"Cặp": pair, "Mức": LABELS[resolution], "So sánh": f"V{k} vs V{k-1}",
-                      f"mean trước": a["mean"], "mean sau": b["mean"], "min trước": a["min"], "min sau": b["min"],
+                      "mean trước": a["mean"], "mean sau": b["mean"], "min trước": a["min"], "min sau": b["min"],
                       "std trước": a["std"], "std sau": b["std"], "Thành phần đổi nhiều nhất": moved, "Δ (ms)": delta[moved],
                       "Min cũng chậm hơn": real, "Output giống bản trước từng byte": same})
         head = (f"{pair}/{LABELS[resolution]}: V{k} chậm hơn V{k-1} theo mean ({b['mean']:.2f} so với {a['mean']:.2f} ms; "
                 f"std {b['std']:.2f} và {a['std']:.2f} ms). ")
         if real:
-            notes.append(head + f"Min cũng chậm hơn ({b['min']:.2f} > {a['min']:.2f} ms) nên đây là chênh lệch thật; "
+            notes.append(head + f"Min cũng chậm hơn ({b['min']:.2f} > {a['min']:.2f} ms): đây là chênh lệch thật; "
                                 f"thành phần đổi nhiều nhất là {moved} ({delta[moved]:+.2f} ms).")
         else:
-            notes.append(head + f"Min của V{k} vẫn thấp hơn ({b['min']:.2f} ≤ {a['min']:.2f} ms) nên chênh lệch mean đến từ "
+            notes.append(head + f"Min của V{k} vẫn thấp hơn ({b['min']:.2f} ≤ {a['min']:.2f} ms): chênh lệch mean đến từ "
                                 f"dao động giữa các lượt; thành phần dao động nhiều nhất là {moved} ({delta[moved]:+.2f} ms).")
         if same:
-            notes[-1] += f" V{k} cho output giống V{k-1} từng byte, nên chênh lệch không đến từ phép tính."
+            notes[-1] += f" V{k} cho output giống V{k-1} từng byte; chênh lệch không đến từ phép tính."
     if not cases:
         print("Không có cấu hình nào mà bản sau chậm hơn bản trước theo E2E mean.")
         return
@@ -1051,7 +1088,7 @@ def inlier_spread():
         h = np.asarray(metrics["H_B_to_A"], dtype=float).reshape(3, 3)
         p = h @ np.c_[b, np.ones(len(b))].T
         error = np.linalg.norm((p[:2] / p[2]).T - a, axis=1) if len(b) else np.zeros(0)
-        points = a[error <= 3.0 * row.width / 800]
+        points = a[error <= threshold(row.width)]
         if len(points):
             (x0, y0), (x1, y1) = points.min(axis=0), points.max(axis=0)
             bbox = 100 * (x1 - x0) * (y1 - y0) / (row.width * row.height)
@@ -1064,7 +1101,7 @@ def inlier_spread():
                      "Reprojection (px)": metrics["mean_reprojection_px"],
                      "BBox inlier (% ảnh A)": bbox, "Ô lưới 4×4 có inlier": cells})
     display(pd.DataFrame(rows))
-    print("BBox và lưới 4×4 tính trên ảnh A từ trace: inlier là match có sai số chiếu B→A ≤ 3 px × width/800 với H cuối. "
+    print("BBox và lưới 4×4 tính trên ảnh A từ trace: inlier là match có sai số chiếu B→A ≤ ngưỡng RANSAC của mức đó với H cuối. "
           "Cột Inliers là số RANSAC báo trong metrics.")
 
 

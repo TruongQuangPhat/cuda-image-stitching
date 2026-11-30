@@ -85,10 +85,10 @@ struct LevelShape { int width, height; float scale; };
 // Octave sizes, shared by the allocation and by the V5 arena plan.
 std::vector<LevelShape> pyramidShape(int w, int h) {
     std::vector<LevelShape> shape{{w,h,1}};
-    for (int i = 1; i < 8; ++i) {
-        const float scale = std::pow(1.2f,static_cast<float>(i));
+    for (int i = 1; i < params::kLevels; ++i) {
+        const float scale = std::pow(params::kScaleFactor,static_cast<float>(i));
         const int lw = static_cast<int>(std::lround(w/scale)), lh = static_cast<int>(std::lround(h/scale));
-        if (31 > (lw-1)/2 || 31 > (lh-1)/2) break;
+        if (params::kEdgeThreshold > (lw-1)/2 || params::kEdgeThreshold > (lh-1)/2) break;
         shape.push_back({lw,lh,scale});
     }
     return shape;
@@ -99,7 +99,7 @@ struct DeviceImage {
     std::vector<std::unique_ptr<Level>> levels;
     Buffer<Feature> candidates, features;
     Buffer<Descriptor> descriptors;
-    // arena == nullptr (V1-V4): every buffer is its own cudaMalloc, as before.
+    // arena == nullptr (V1-V4): every buffer is its own cudaMalloc.
     DeviceImage(int w, int h, Arena* arena): width(w), height(h), rgb(static_cast<std::size_t>(w)*h*3,arena),
         candidates(8*kFeatures,arena), features(kFeatures,arena), descriptors(kFeatures,arena) {
         for (const auto& level : pyramidShape(w,h))
@@ -265,15 +265,16 @@ __global__ void fast(const unsigned char* image, unsigned char* scores, int widt
     if (i >= width*height) return;
     const int x = i%width, y = i/width;
     scores[i] = 0;
-    if (x < 31 || y < 31 || x >= width-31 || y >= height-31) return;
+    constexpr int edge = params::kEdgeThreshold;
+    if (x < edge || y < edge || x >= width-edge || y >= height-edge) return;
     const int cx[16] = {0,1,2,3,3,3,2,1,0,-1,-2,-3,-3,-3,-2,-1};
     const int cy[16] = {-3,-3,-2,-1,0,1,2,3,3,3,2,1,0,-1,-2,-3};
     int difference[16], best = 0;
     unsigned bright = 0, dark = 0;
     for (int j = 0; j < 16; ++j) {
         difference[j] = static_cast<int>(image[(y+cy[j])*width+x+cx[j]])-image[i];
-        if (difference[j] > 20) bright |= 1u<<j;
-        if (difference[j] < -20) dark |= 1u<<j;
+        if (difference[j] > params::kFastThreshold) bright |= 1u<<j;
+        if (difference[j] < -params::kFastThreshold) dark |= 1u<<j;
     }
     bright |= bright<<16; dark |= dark<<16;
     bool corner = false;
@@ -308,7 +309,7 @@ __global__ void harrisNms(const unsigned char* image, const unsigned char* score
             sxx += w*gx*gx; syy += w*gy*gy; sxy += w*gx*gy;
         }
         const double scale = 4096.0*510.0*510.0, xx = sxx/scale, yy = syy/scale, xy = sxy/scale;
-        response[i] = static_cast<float>(xx*yy-xy*xy-static_cast<double>(0.04f)*(xx+yy)*(xx+yy));
+        response[i] = static_cast<float>(xx*yy-xy*xy-static_cast<double>(params::kHarrisK)*(xx+yy)*(xx+yy));
         return;
     }
     double xx = 0, yy = 0, xy = 0;
@@ -319,7 +320,7 @@ __global__ void harrisNms(const unsigned char* image, const unsigned char* score
         const double w = weight[dx+3]*weight[dy+3]/4096.0;
         xx += w*gx*gx; yy += w*gy*gy; xy += w*gx*gy;
     }
-    response[i] = static_cast<float>(xx*yy-xy*xy-static_cast<double>(0.04f)*(xx+yy)*(xx+yy));
+    response[i] = static_cast<float>(xx*yy-xy*xy-static_cast<double>(params::kHarrisK)*(xx+yy)*(xx+yy));
 }
 struct ResponseOrder {
     const float* response;
@@ -444,7 +445,7 @@ __global__ void matchBasic(const Descriptor* a, const Descriptor* b, const Statu
     int first = 257, second = 257, best = -1;
     if (i < status->na && status->nb >= 2)
         for (int j = 0; j < status->nb; ++j) nearest(hamming(a[i],b[j]),j,first,second,best);
-    out[i] = {i,second > 0 && first < 0.8f*second ? best : -1,first,second};
+    out[i] = {i,second > 0 && first < params::kRatio*second ? best : -1,first,second};
 }
 __global__ void reverseNearest(const Descriptor* a, const Descriptor* b, const Status* status, int* reverse) {
     const int j = blockIdx.x*blockDim.x+threadIdx.x;
@@ -474,7 +475,7 @@ __global__ void hypotheses(const PointPair* points, const Status* status, Model*
     if (!separate_scoring) score(model,points,status->nm,threshold);
     models[i] = model;
 }
-// V6 (step 1 of cooperative P5): one warp per hypothesis, lanes stride over correspondences, shuffle reduction.
+// V7 (step 1 of cooperative P5): one warp per hypothesis, lanes stride over correspondences, shuffle reduction.
 __global__ void scoreWarps(const PointPair* points, const Status* status, Model* models, double threshold) {
     const int lane = threadIdx.x&31, i = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     if (i >= kIterations || models[i].count < 0) return;
@@ -497,7 +498,7 @@ __global__ void selectModel(Model* models, PointPair* points, Status* status, in
     status->canvas = finalizeRefinement(best,points,status->nm,threshold,inliers,aw,ah,bw,bh);
     status->model = best;
 }
-// V6: P5 selection and refinement by one block of kP5Threads instead of one thread (selectModel).
+// V7: P5 selection and refinement by one block of kP5Threads instead of one thread (selectModel).
 // Same steps and formulas as finalizeRefinement() in geometry.h; only the sums are block reductions.
 constexpr int kP5Threads = 256;
 // Fixed pairing order (thread t adds t+s, s = 128..1): the same additions in the same order on every run.
@@ -652,7 +653,7 @@ __global__ void renderFp32(const unsigned char* a, int aw, int ah, const unsigne
 std::vector<int> quotas(int levels) {
     std::vector<int> counts(levels), order(levels); std::vector<double> remainder(levels);
     double total = 0;
-    for (int i = 0; i < levels; ++i) { remainder[i] = std::pow(static_cast<double>(1.2f),-i); total += remainder[i]; }
+    for (int i = 0; i < levels; ++i) { remainder[i] = std::pow(static_cast<double>(params::kScaleFactor),-i); total += remainder[i]; }
     int used = 0;
     for (int i = 0; i < levels; ++i) {
         const double exact = kFeatures*remainder[i]/total;
@@ -839,7 +840,7 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
     });
     if (config.version >= 5) {
         // V5+: D2H straight into the pinned workspace buffer. E2E ends once the whole panorama is in host memory,
-        // the same point as V1-V4 (panorama in a host vector). Copying it into PipelineResult for the PPM writer
+        // the same point as V1-V4 (panorama in a host vector). Copying it into PipelineResult for the image writer
         // happens after the E2E mark and is not timed, like the disk write that is excluded for every version.
         const auto output_start = Steady::now();
         unsigned char* host_panorama = workspace().host(panorama_bytes);

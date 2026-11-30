@@ -15,8 +15,8 @@ inline std::uint64_t hashBytes(const std::uint8_t* bytes, std::size_t count) {
 }
 struct PipelineConfig {
     int version = 0;
-    int runs = 5;
-    double threshold = 3.0;
+    int runs = params::kDefaultRuns;
+    double threshold = params::kThresholdPx;
     bool trace = false;
 };
 struct PipelineResult {
@@ -43,7 +43,7 @@ PipelineResult sequential(const warping::RgbImage&, const warping::RgbImage&,
 PipelineResult cudaPipeline(const warping::RgbImage&, const warping::RgbImage&,
                             const PipelineConfig&);
 std::string cudaEnvironment();
-// Frees the V5+ workspace; call after all runs, before the CUDA context goes away. Safe to call repeatedly.
+// Frees the V5+ workspace; called after all runs while the CUDA context is alive. Repeated calls are no-ops.
 void releaseCudaWorkspace();
 #endif
 int runFinal(int argc, char** argv);

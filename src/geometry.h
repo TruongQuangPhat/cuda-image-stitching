@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cfloat>
+#include "params.h"
 #ifdef __CUDACC__
 #define STITCH_HD __host__ __device__
 #else
@@ -12,8 +13,8 @@
 #endif
 
 namespace stitching::geometry {
-constexpr int kIterations = 2000;
-constexpr int kFeatures = 2000;
+constexpr int kIterations = params::kIterations;
+constexpr int kFeatures = params::kMaxFeatures;
 struct PointPair { double ax, ay, bx, by; };
 struct Matrix { double v[9]{}; };
 struct Model { Matrix h; int count = -1; double error = DBL_MAX; int iteration = 0; };
@@ -110,11 +111,11 @@ STITCH_HD inline bool jacobi(double* a, double* values, double* vectors) {
     return false;
 }
 
-// DLT in three steps so the serial path (V0-V5) and the cooperative GPU block (V6) share every formula:
+// DLT in three steps so the serial path (V0-V6) and the cooperative GPU block (V7) share every formula:
 // 1. normalize: centroid of each image, then mean distance to it (Hartley scaling to sqrt(2));
 // 2. accumulate: upper triangle of the symmetric 9x9 matrix A^T A, two rows of A per correspondence;
 // 3. solve: Jacobi eigenvector of the smallest eigenvalue, residual check, undo the normalization.
-// The serial dlt() below adds in exactly the same order as before the split.
+// The serial dlt() below adds in a fixed sequential order.
 struct Normalization { double mean[4]; double sa, sb; };
 constexpr int kDltTerms = 45;
 STITCH_HD inline PointPair pointAt(const PointPair* points, const int* indices, int i) {

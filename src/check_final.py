@@ -5,7 +5,6 @@ verification, not the same-session Colab benchmark required for the final report
 """
 import json
 import sys
-from pathlib import Path
 import numpy as np
 from PIL import Image
 import final_support as report
@@ -41,7 +40,7 @@ _, _, vectors = np.linalg.svd(design, full_matrices=False)
 oracle_h = np.linalg.solve(ta, vectors[-1].reshape(3, 3) @ tb)
 oracle_h /= oracle_h[2, 2]
 np.testing.assert_allclose(actual_h, oracle_h, atol=1e-8, rtol=1e-8)
-print("PASS: grayscale, blur, pixel centers, descriptors, mutual matching, canvas and DLT/SVD")
+print("PASS: grayscale, blur, tâm pixel, descriptor, matching tương hỗ, canvas và DLT/SVD")
 
 versions = [0] if "--cpu-only" in sys.argv else sorted(report.VERSIONS)
 if versions != [0]:
@@ -67,15 +66,18 @@ for version in versions:
     except RuntimeError:
         checks.append({"test": "no_features", "version": version, "pass": True})
     else:
-        raise AssertionError("Flat image must fail without producing a valid panorama")
-for args in (["--version", "8"], ["--version", "0.5"], ["--runs", "0"],
-             ["--threshold", "nan"], ["--unknown", "1"], ["--runs"]):
+        raise AssertionError("Ảnh phẳng phải thất bại và không tạo panorama")
+# Each case breaks exactly one thing: an argument, the output extension or a missing input file.
+for output, args in (("unused.ppm", []), ("unused.ppm", ["--version", "8"]), ("unused.ppm", ["--version", "0.5"]),
+                     ("unused.ppm", ["--version", "0", "--runs", "0"]), ("unused.ppm", ["--version", "0", "--threshold", "nan"]),
+                     ("unused.ppm", ["--version", "0", "--unknown", "1"]), ("unused.ppm", ["--version", "0", "--runs"]),
+                     ("unused.bmp", ["--version", "0"]), ("unused.ppm", ["--version", "0"])):
     try:
-        report.runner.command(["./build/stitch", "missing.ppm", "missing.ppm", "unused.ppm", *args])
+        report.runner.command(["./build/stitch", "missing.ppm", "missing.ppm", output, *args])
     except RuntimeError:
-        checks.append({"test": "reject_invalid_cli", "arguments": args, "pass": True})
+        checks.append({"test": "reject_invalid_cli", "output": output, "arguments": args, "pass": True})
     else:
-        raise AssertionError("Invalid arguments accepted: " + str(args))
-assert not (report.ROOT / "unused.ppm").exists()
+        raise AssertionError(f"CLI chấp nhận đối số không hợp lệ: {output} {args}")
+assert not (report.ROOT / "unused.ppm").exists() and not (report.ROOT / "unused.bmp").exists()
 (folder / "checks.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
-print("PASS: synthetic CPU/GPU comparisons and failure/CLI checks" if versions != [0] else "PASS: CPU failure/CLI checks")
+print("PASS: so sánh CPU/GPU trên ảnh tổng hợp, ca thất bại và lỗi CLI" if versions != [0] else "PASS: ca thất bại và lỗi CLI (CPU)")

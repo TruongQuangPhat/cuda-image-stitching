@@ -1,4 +1,4 @@
-// Final CLI and single-thread reference. Disk I/O is outside pipeline timing.
+// Final CLI and the single-thread reference V0. Disk I/O is outside pipeline timing.
 #include "pipeline.h"
 #include "geometry.h"
 #include <algorithm>
@@ -6,7 +6,6 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <numeric>
 #include <sstream>
 #include <stdexcept>
 
@@ -19,7 +18,7 @@ double elapsed(Clock::time_point start) {
 double number(const std::string& text) {
     std::size_t used = 0;
     const double value = std::stod(text,&used);
-    if (used != text.size() || !geometry::finite(value)) throw std::runtime_error("Expected finite numeric argument");
+    if (used != text.size() || !geometry::finite(value)) throw std::runtime_error("Expected a finite number, got '"+text+"'");
     return value;
 }
 void trace(const std::string& path, const PipelineResult& r) {
@@ -137,31 +136,47 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
 }
 
 int runFinal(int argc, char** argv) {
-    const char* usage = "Usage: stitch left.ppm right.ppm panorama.ppm --version 0|1|2|3|4|5|6|7 [--runs 5] [--metrics result.json] [--threshold 3] [--trace trace.json]\n";
+    const char* usage =
+        "Usage: stitch <left_image> <right_image> <output_image> --version <0..7> [--runs N]\n"
+        "             [--metrics result.json] [--threshold PX] [--trace trace.json]\n"
+        "  left_image, right_image  RGB images: PPM (P6), PNG or JPEG; B (right) is warped into A's frame\n"
+        "  output_image             panorama; format follows the extension: .ppm, .png, .jpg/.jpeg\n"
+        "  --version                0 = sequential CPU, 1..7 = CUDA versions\n"
+        "  --runs                   timed runs after one warm-up (default 5)\n"
+        "  --metrics                timing/metrics JSON (default <output_image>.json)\n"
+        "  --threshold              RANSAC inlier threshold in pixels (default 3)\n"
+        "  --trace                  diagnostic JSON of keypoints/descriptors/matches (not timed)\n";
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << usage; return 0; }
     if (argc < 4) { std::cerr << usage; return 2; }
     try {
         PipelineConfig config;
+        bool has_version = false;
         std::string metrics = std::string(argv[3])+".json", trace_path;
         for (int i = 4; i < argc; i += 2) {
-            if (i+1 >= argc) throw std::runtime_error("Missing flag value");
-            const std::string flag = argv[i], value = argv[i+1];
+            const std::string flag = argv[i];
+            if (i+1 >= argc) throw std::runtime_error("Missing value for "+flag);
+            const std::string value = argv[i+1];
             if (flag == "--version" || flag == "--runs") {
                 const double n = number(value);
-                if (floor(n) != n || n < 0 || n > 100000) throw std::runtime_error("Invalid integer argument");
-                if (flag == "--version") config.version = static_cast<int>(n); else config.runs = static_cast<int>(n);
+                if (floor(n) != n || n < 0 || n > 100000) throw std::runtime_error("Expected a non-negative integer for "+flag+", got '"+value+"'");
+                if (flag == "--version") { config.version = static_cast<int>(n); has_version = true; }
+                else config.runs = static_cast<int>(n);
             } else if (flag == "--metrics") metrics = value;
             else if (flag == "--threshold") config.threshold = number(value);
             else if (flag == "--trace") trace_path = value;
-            else throw std::runtime_error("Unknown flag: "+flag);
+            else throw std::runtime_error("Unknown flag "+flag+" (see --help)");
         }
-        if (config.version > 7 || config.runs < 1 || config.threshold <= 0) throw std::runtime_error("Invalid version/runs/threshold");
-        const auto a = io::readPpm(argv[1]), b = io::readPpm(argv[2]);
+        if (!has_version) throw std::runtime_error("Missing --version <0..7>");
+        if (config.version > 7) throw std::runtime_error("--version must be 0..7");
+        if (config.runs < 1) throw std::runtime_error("--runs must be at least 1");
+        if (config.threshold <= 0) throw std::runtime_error("--threshold must be positive");
+        io::checkOutputPath(argv[3]);
+        const auto a = io::readImage(argv[1]), b = io::readImage(argv[2]);
         std::string environment = "{\"gpu\":\"CPU-only build\"}";
 #ifdef STITCHING_CUDA
         environment = cudaEnvironment();
 #else
-        if (config.version) throw std::runtime_error("CUDA versions require the CUDA build");
+        if (config.version) throw std::runtime_error("--version 1..7 requires the CUDA build (this binary is CPU-only)");
 #endif
         auto execute = [&]() {
 #ifdef STITCHING_CUDA
@@ -186,10 +201,10 @@ int runFinal(int argc, char** argv) {
 #ifdef STITCHING_CUDA
         releaseCudaWorkspace();
 #endif
-        io::writePpm(argv[3],result.panorama);
+        io::writeImage(argv[3],result.panorama);
         if (!trace_path.empty()) trace(trace_path,result);
         std::ofstream out(metrics);
-        if (!out) throw std::runtime_error("Cannot write metrics: "+metrics);
+        if (!out) throw std::runtime_error("Cannot write metrics "+metrics);
         out << std::setprecision(17) << "{\"success\":true,\"version\":" << config.version << ",\"runs\":" << config.runs
             << ",\"warmups\":1,\"threshold_px\":" << config.threshold << ",\"environment\":" << environment
             << ",\"keypoints_a\":" << result.keypoints_a << ",\"keypoints_b\":" << result.keypoints_b

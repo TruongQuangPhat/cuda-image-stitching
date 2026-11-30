@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "params.h"
+
 namespace stitching::orb {
 
 struct GrayImage {
@@ -28,13 +30,13 @@ struct Keypoint {
 };
 
 struct Config {
-    int max_features = 2000;  // Across all pyramid levels, per input image.
-    int n_levels = 8;
-    float scale_factor = 1.2f;
-    int fast_threshold = 20;  // Strict brightness difference (0..254).
-    int edge_threshold = 31;  // Exclusion border at every pyramid level.
-    int patch_size = 31;      // Detection size metadata/border validation; S2 requires 31.
-    float harris_k = 0.04f;
+    int max_features = params::kMaxFeatures;      // Across all pyramid levels, per input image.
+    int n_levels = params::kLevels;
+    float scale_factor = params::kScaleFactor;
+    int fast_threshold = params::kFastThreshold;  // Strict brightness difference (0..254).
+    int edge_threshold = params::kEdgeThreshold;  // Exclusion border at every pyramid level.
+    int patch_size = params::kPatchSize;          // Detection size metadata/border validation; S2 requires 31.
+    float harris_k = params::kHarrisK;
 };
 
 struct PyramidLevel {

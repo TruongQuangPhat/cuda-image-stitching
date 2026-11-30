@@ -1,7 +1,29 @@
 // Authors: HUỲNH TẤN PHƯỚC (23120334), integration.
-// PPM reader/writer for V0; no stb implementation is bundled.
+// Image I/O. PPM (P6) uses the parser below; PNG/JPEG decoding and PNG/JPEG writing use
+// stb_image v2.34 and stb_image_write v1.19 by Sean Barrett (https://github.com/nothings/stb),
+// public domain / MIT, vendored unmodified in src/third_party/.
 
 #include "common.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wall"
+#pragma GCC diagnostic ignored "-Wextra"
+#pragma GCC diagnostic ignored "-Wpedantic"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#endif
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_FAILURE_USERMSG
+#include "third_party/stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "third_party/stb_image_write.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+#include <cctype>
+#include <memory>
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -58,7 +80,7 @@ std::size_t rgbBytes(int width, int height) {
 
 warping::RgbImage readPpm(const std::string& path) {
     std::ifstream stream(path,std::ios::binary);
-    if (!stream) throw std::runtime_error("Cannot open input PPM");
+    if (!stream) throw std::runtime_error("Cannot open input image "+path);
     if (token(stream) != "P6") throw std::runtime_error("Expected RGB P6 PPM");
     const int width = decimal(token(stream)), height = decimal(token(stream));
     const auto bytes = rgbBytes(width, height);
@@ -108,5 +130,43 @@ void writePpm(const std::string& path, const warping::RgbImage& input) {
     if (!image) throw std::runtime_error("Cannot flush panorama");
     image.close();
     if (!image) throw std::runtime_error("Cannot close panorama");
+}
+
+namespace {
+std::string extension(const std::string& path) {
+    const auto dot = path.find_last_of('.');
+    const auto slash = path.find_last_of("/\\");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "";
+    std::string ext = path.substr(dot+1);
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return ext;
+}
+}  // namespace
+
+warping::RgbImage readImage(const std::string& path) {
+    if (extension(path) == "ppm") return readPpm(path);
+    int width = 0, height = 0, channels = 0;
+    std::unique_ptr<unsigned char, void(*)(void*)> data(stbi_load(path.c_str(),&width,&height,&channels,3), stbi_image_free);
+    if (!data) throw std::runtime_error("Cannot read image "+path+": "+stbi_failure_reason());
+    const auto bytes = rgbBytes(width, height);
+    if (bytes / 3 > 16777216) throw std::runtime_error("Image exceeds 16777216 pixels: "+path);
+    return {width,height,std::vector<std::uint8_t>(data.get(),data.get()+bytes)};
+}
+
+void checkOutputPath(const std::string& path) {
+    const auto ext = extension(path);
+    if (ext != "ppm" && ext != "png" && ext != "jpg" && ext != "jpeg")
+        throw std::runtime_error("Unsupported output extension for "+path+" (use .ppm, .png, .jpg or .jpeg)");
+}
+
+void writeImage(const std::string& path, const warping::RgbImage& image) {
+    checkOutputPath(path);
+    const auto ext = extension(path);
+    if (ext == "ppm") { writePpm(path,image); return; }
+    if (image.pixels.size() != rgbBytes(image.width,image.height))
+        throw std::runtime_error("Image must contain width*height*3 RGB bytes");
+    const int ok = ext == "png" ? stbi_write_png(path.c_str(),image.width,image.height,3,image.pixels.data(),image.width*3)
+                                : stbi_write_jpg(path.c_str(),image.width,image.height,3,image.pixels.data(),95);
+    if (!ok) throw std::runtime_error("Cannot write panorama "+path);
 }
 }  // namespace stitching::io

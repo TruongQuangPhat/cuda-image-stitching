@@ -10,13 +10,14 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "params.h"
 
 namespace stitching::matching {
 
 // Configuration for brute-force 2-NN matching with Lowe's ratio test.
 struct MatchingConfig {
     // Accept d1 < ratio_threshold * d2; require 0 < ratio_threshold < 1.
-    float ratio_threshold = 0.8f;
+    float ratio_threshold = params::kRatio;
 
     // After the ratio test, keep A[i]->B[j] only if B[j]'s nearest neighbor is A[i].
     bool cross_check = false;
