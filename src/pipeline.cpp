@@ -111,7 +111,9 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
         config.threshold,inliers.data(),a.width,a.height,b.width,b.height);
     out.stage_ms[4] = elapsed(start); start = Clock::now();
     if (!canvas.valid()) throw std::runtime_error(canvasError(canvas));
+    const auto output_start = Clock::now(); // same host output vector as the GPU path (inside P6 here)
     out.panorama = {canvas.width,canvas.height,std::vector<std::uint8_t>(static_cast<std::size_t>(canvas.width)*canvas.height*3)};
+    out.host_output_ms = elapsed(output_start);
     for (int i = 0; i < canvas.width*canvas.height; ++i)
         geometry::renderPixel(a.pixels.data(),a.width,a.height,b.pixels.data(),b.width,b.height,canvas,i,out.panorama.pixels.data());
     out.stage_ms[5] = elapsed(start); out.e2e_ms = elapsed(begin);
@@ -135,7 +137,7 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
 }
 
 int runFinal(int argc, char** argv) {
-    const char* usage = "Usage: stitch left.ppm right.ppm panorama.ppm --version 0|1|2|3|4|5|6 [--runs 5] [--metrics result.json] [--threshold 3] [--trace trace.json]\n";
+    const char* usage = "Usage: stitch left.ppm right.ppm panorama.ppm --version 0|1|2|3|4|5|6|7 [--runs 5] [--metrics result.json] [--threshold 3] [--trace trace.json]\n";
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << usage; return 0; }
     if (argc < 4) { std::cerr << usage; return 2; }
     try {
@@ -153,7 +155,7 @@ int runFinal(int argc, char** argv) {
             else if (flag == "--trace") trace_path = value;
             else throw std::runtime_error("Unknown flag: "+flag);
         }
-        if (config.version > 6 || config.runs < 1 || config.threshold <= 0) throw std::runtime_error("Invalid version/runs/threshold");
+        if (config.version > 7 || config.runs < 1 || config.threshold <= 0) throw std::runtime_error("Invalid version/runs/threshold");
         const auto a = io::readPpm(argv[1]), b = io::readPpm(argv[2]);
         std::string environment = "{\"gpu\":\"CPU-only build\"}";
 #ifdef STITCHING_CUDA
@@ -168,13 +170,14 @@ int runFinal(int argc, char** argv) {
             return sequential(a,b,config);
         };
         execute(); // Context initialization and one complete warm-up, same process.
-        std::vector<std::array<double,10>> rows;
+        std::vector<std::array<double,12>> rows;
         PipelineResult result;
         for (int run = 0; run < config.runs; ++run) {
             config.trace = !trace_path.empty() && run == config.runs-1;
             result = execute();
             rows.push_back({result.stage_ms[0],result.stage_ms[1],result.stage_ms[2],result.stage_ms[3],
-                            result.stage_ms[4],result.stage_ms[5],result.kernel_ms,result.h2d_ms,result.d2h_ms,result.e2e_ms});
+                            result.stage_ms[4],result.stage_ms[5],result.kernel_ms,result.h2d_ms,result.d2h_ms,result.e2e_ms,
+                            result.device_alloc_ms,result.host_output_ms});
         }
         io::writePpm(argv[3],result.panorama);
         if (!trace_path.empty()) trace(trace_path,result);
@@ -189,10 +192,10 @@ int runFinal(int argc, char** argv) {
             << ",\"canvas_height\":" << result.panorama.height << ",\"input_width\":" << b.width
             << ",\"input_height\":" << b.height << ",\"H_B_to_A\":[";
         for (int i = 0; i < 9; ++i) out << (i ? "," : "") << result.H[i];
-        out << "],\"timing_columns\":[\"p1_ms\",\"p2_ms\",\"p3_ms\",\"p4_ms\",\"p5_ms\",\"p6_ms\",\"kernel_ms\",\"h2d_ms\",\"d2h_ms\",\"e2e_ms\"],\"timings\":[";
+        out << "],\"timing_columns\":[\"p1_ms\",\"p2_ms\",\"p3_ms\",\"p4_ms\",\"p5_ms\",\"p6_ms\",\"kernel_ms\",\"h2d_ms\",\"d2h_ms\",\"e2e_ms\",\"device_alloc_ms\",\"host_output_ms\"],\"timings\":[";
         for (std::size_t r = 0; r < rows.size(); ++r) {
             out << (r ? ",[" : "[");
-            for (int j = 0; j < 10; ++j) out << (j ? "," : "") << rows[r][j];
+            for (int j = 0; j < 12; ++j) out << (j ? "," : "") << rows[r][j];
             out << ']';
         }
         double mean = 0, minimum = rows[0][9];

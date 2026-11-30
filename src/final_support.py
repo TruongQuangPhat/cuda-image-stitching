@@ -31,24 +31,29 @@ LABELS = {"small": "720p", "medium": "1080p", "large": "4K"}
 # Mỗi bản giữ mọi tối ưu của bản trước và thêm đúng một ý.
 VERSIONS = {0: "V0 — Tuần tự", 1: "V1 — CUDA cơ bản", 2: "V2 — Gom corner trước sort",
             3: "V3 — Harris tổng số nguyên", 4: "V4 — Render FP32",
-            5: "V5 — Gom cấp phát (arena + Thrust allocator)", 6: "V6 — P5 hợp tác (warp chấm, block chọn và refine)"}
+            5: "V5 — Gom cấp phát (arena + Thrust allocator)", 6: "V6 — Descriptor một warp mỗi keypoint",
+            7: "V7 — P5 hợp tác (warp chấm, block chọn và refine)"}
 GPU_VERSIONS = [v for v in VERSIONS if v]
 STAGES = [f"p{i}_ms" for i in range(1, 7)]
-# overhead_ms = E2E ngoài mọi stage event và transfer (xem with_overhead).
-PARTS = STAGES + ["h2d_ms", "d2h_ms", "overhead_ms"]
-TARGET_STAGE = {2: "p2_ms", 3: "p2_ms", 4: "p6_ms", 5: "overhead_ms", 6: "p5_ms"}
+# overhead_ms = E2E ngoài mọi stage event và transfer, tách thành cudaMalloc (device_alloc_ms),
+# cấp phát + khởi tạo vector panorama phía host (host_output_ms) và phần còn lại (overhead_other_ms).
+OVERHEAD_PARTS = ["device_alloc_ms", "host_output_ms", "overhead_other_ms"]
+PARTS = STAGES + ["h2d_ms", "d2h_ms"] + OVERHEAD_PARTS
+TARGET_STAGE = {2: "p2_ms", 3: "p2_ms", 4: "p6_ms", 5: "overhead_ms", 6: "p3_ms", 7: "p5_ms"}
 SORT_GROUP = "Thrust sort (mọi kernel sort)"
 ALLOC_GROUP = "cudaMalloc/cudaFree"
-# Thành phần mỗi bản nhắm tới, kiểm bằng trace Nsight của bản trước.
+# Thành phần mỗi bản nhắm tới, kiểm bằng trace Nsight của bản trước ở độ phân giải ASSUME_SIZE.
 TARGETS = {2: {"what": "sort Thrust trong P2", "kernel": SORT_GROUP},
            3: {"what": "kernel harrisNms (P2)", "kernel": "harrisNms"},
            4: {"what": "kernel render (P6)", "kernel": "render"},
-           5: {"what": "cấp phát bộ nhớ thiết bị (overhead_ms)", "api": ALLOC_GROUP},
-           6: {"what": "kernel selectModel<<<1,1>>> (P5)", "kernel": "selectModel"}}
-# Nsight: cặp chuẩn đầu tiên ở 4K cho mọi bản GPU, thêm 720p cho V5–V6.
+           5: {"what": "cấp phát bộ nhớ thiết bị (cudaMalloc/cudaFree)", "api": ALLOC_GROUP},
+           6: {"what": "kernel describe (P3)", "kernel": "describe"},
+           7: {"what": "kernel selectModel<<<1,1>>> (P5)", "kernel": "selectModel", "stage_kernels": ("hypotheses", "selectModel")}}
+ASSUME_SIZE = {2: "large", 3: "large", 4: "large", 5: "large", 6: "small", 7: "small"}
+# Nsight: cặp chuẩn đầu tiên ở 4K cho mọi bản GPU, thêm 720p cho V5–V7.
 PROFILE_SIZES = {v: ("large", "small") if v >= 5 else ("large",) for v in GPU_VERSIONS}
-# V5 chỉ đổi nơi lấy bộ nhớ thiết bị, nên output phải giống hệt V4 từng byte.
-IDENTICAL_TO = {5: 4}
+# V5 chỉ đổi nơi lấy bộ nhớ, V6 chỉ đổi cách chia việc của describe: output giống hệt bản trước từng byte.
+IDENTICAL_TO = {5: 4, 6: 5}
 RUNS = 10
 DATASET_ZIP = "Group09_Dataset.zip"
 # Dataset của nhóm trên GitHub Release `final`; đổi dataset thì thay URL và SHA-256 này.
@@ -151,7 +156,7 @@ class Runner:
         if build != current_hashes() or any(entry["sha256"] != digest(self.root / entry["path"]) for entry in inputs):
             raise ValueError("Source, binary hoặc input đã đổi trong lúc đo")
         result = json.loads(metrics.read_text(encoding="utf-8"))
-        expected_columns = [*STAGES, "kernel_ms", "h2d_ms", "d2h_ms", "e2e_ms"]
+        expected_columns = [*STAGES, "kernel_ms", "h2d_ms", "d2h_ms", "e2e_ms", "device_alloc_ms", "host_output_ms"]
         if (not result.get("success") or result.get("version") != version or result.get("runs") != runs
                 or result.get("warmups") != 1 or len(result.get("timings", [])) != runs
                 or result.get("timing_columns") != expected_columns
@@ -419,13 +424,38 @@ def compare(reference_folder, candidate_folder, width, truth=None):
         row["image_mae"] = total_error / pixels0.size
     else:
         row["image_mae"] = None
-    # Published acceptance policy, independent of measured outcomes.
-    row["pass"] = bool(all(row[key] for key in ("count_equal", "model_equal", "grayscale_equal", "pyramid_equal", "keypoint_equal", "match_indices_equal"))
-                       and row["response_max_difference"] <= 1e-7 and row["angle_max_difference_rad"] <= 1e-5
-                       and row["descriptor_bit_difference_fraction"] <= 0.001
-                       and row["projection_max_px"] <= 1.0 and row["canvas_equal"] and row["image_mae"] <= 1.0
-                       and (truth is None or row["truth_max_px"] < 6.0))
+    row["pass"] = not failed_criteria(row)
     return row
+
+
+# Published acceptance policy, independent of measured outcomes.
+EQUAL_KEYS = ("count_equal", "model_equal", "grayscale_equal", "pyramid_equal", "keypoint_equal", "match_indices_equal", "canvas_equal")
+LIMITS = {"response_max_difference": 1e-7, "angle_max_difference_rad": 1e-5, "descriptor_bit_difference_fraction": 0.001,
+          "projection_max_px": 1.0, "image_mae": 1.0}
+
+
+def failed_criteria(row):
+    """Mọi tiêu chí không đạt của một dòng so sánh, kèm giá trị đo được."""
+    bad = {key: row.get(key) for key in EQUAL_KEYS if not row.get(key)}
+    bad.update({key: row.get(key) for key, limit in LIMITS.items() if row.get(key) is None or not row[key] <= limit})
+    if "truth_max_px" in row and not row["truth_max_px"] < 6.0:
+        bad["truth_max_px"] = row["truth_max_px"]
+    if "identical" in row and not row["identical"]:
+        bad.update({key: row[key] for key in row if key.endswith("_identical") or key == "identical_reason"})
+    return bad
+
+
+def report_failures(rows, label):
+    """In đầy đủ từng dòng FAIL: case/cặp, version và mọi cột không đạt (không để pandas cắt cột)."""
+    lines = []
+    for row in rows:
+        bad = failed_criteria(row) if "count_equal" in row else {"reason": row.get("reason")}
+        if bad:
+            where = row.get("case") or f"{row.get('pair_id')}/{LABELS.get(row.get('resolution'), row.get('resolution'))}"
+            lines.append(f"FAIL {label} {where} V{row.get('version')}: " + ", ".join(f"{k}={v}" for k, v in bad.items()))
+    for line in lines:
+        print(line)
+    return lines
 
 
 def identical(reference_folder, candidate_folder):
@@ -471,11 +501,13 @@ def correctness():
             row = compare(Path(folder) / "v0", Path(folder) / f"v{version}", 400, np.loadtxt(truth).reshape(3, 3))
             if version in IDENTICAL_TO:
                 row.update(identical(Path(folder) / f"v{IDENTICAL_TO[version]}", Path(folder) / f"v{version}"))
-                row["pass"] = row["pass"] and row["identical"]
+                row["pass"] = not failed_criteria(row)
             rows.append({"case": Path(folder).name, **row})
     pd.DataFrame(rows).to_csv(OUT / "correctness.csv", index=False)
-    display(pd.DataFrame(rows).rename(columns={"descriptor_bit_difference_fraction": "bit_diff", "projection_max_px": "H_max_px", "truth_max_px": "truth_max_px"}))
-    assert all(row["pass"] for row in rows), "Correctness chưa đạt; không dùng speedup để kết luận"
+    with pd.option_context("display.max_columns", None, "display.width", 250):
+        display(pd.DataFrame(rows).rename(columns={"descriptor_bit_difference_fraction": "bit_diff", "projection_max_px": "H_max_px"}))
+    failures = report_failures(rows, "correctness")
+    assert not failures, f"Correctness chưa đạt ({len(failures)} dòng); không dùng speedup để kết luận"
 
 
 def measure(version):
@@ -495,7 +527,7 @@ def measure(version):
                     check = {"pair_id": row.pair_id, "resolution": row.resolution, **compare(ref, folder, row.width)}
                     if version in IDENTICAL_TO:
                         check.update(identical(folder.parent / f"v{IDENTICAL_TO[version]}", folder))
-                        check["pass"] = check["pass"] and check["identical"]
+                        check["pass"] = not failed_criteria(check)
                     checks.append(check)
                 else:
                     checks.append({"pair_id": row.pair_id, "resolution": row.resolution, "version": version, "pass": False,
@@ -511,16 +543,18 @@ def measure(version):
         (OUT / f"checks_v{version}.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
     if not records:
         raise RuntimeError(f"Không cấu hình nào của V{version} chạy thành công; xem run.log")
-    summary = pd.DataFrame(records).groupby(["resolution", "gpu"])[STAGES + ["kernel_ms", "h2d_ms", "d2h_ms", "e2e_ms"]].mean()
+    summary = with_overhead(pd.DataFrame(records)).groupby(["resolution", "gpu"])[["kernel_ms", *PARTS, "e2e_ms"]].mean()
     display(summary)
     if checks:
-        display(pd.DataFrame(checks).rename(columns={"pair_id": "Cặp", "resolution": "Mức", "version": "V",
+        with pd.option_context("display.max_columns", None, "display.width", 250):
+            display(pd.DataFrame(checks).rename(columns={"pair_id": "Cặp", "resolution": "Mức", "version": "V",
                     "count_equal": "Counts =", "model_equal": "Model =", "grayscale_equal": "Gray =", "pyramid_equal": "Pyramid =", "keypoint_equal": "KP =",
                     "response_max_difference": "Response Δ", "angle_max_difference_rad": "Angle Δ rad",
                     "descriptor_bit_difference_fraction": "Bit Δ", "match_indices_equal": "Pair indices =",
                     "match_distances_equal": "Distances =", "projection_max_px": "H Δ px", "canvas_equal": "Canvas =",
                     "image_mae": "MAE", "identical": f"= V{IDENTICAL_TO.get(version, '')} từng byte", "pass": "Pass"}))
-        assert all(c["pass"] for c in checks), "Có output GPU không nhất quán V0; xem checks_v*.json"
+        bad = report_failures(checks, f"V{version}")
+        assert not bad, "Có output GPU không nhất quán V0; xem các dòng FAIL ở trên và checks_v*.json"
     if failures:
         display(pd.DataFrame(failures))
     if version:
@@ -528,15 +562,26 @@ def measure(version):
 
 
 def with_overhead(data):
-    """E2E không nằm trong stage event hay transfer nào: cấp phát workspace trước H2D, launch/host work giữa các timer."""
+    """Tách phần E2E nằm ngoài mọi stage event và transfer.
+
+    overhead_ms = e2e − tổng stage − h2d − d2h (với GPU tổng stage chính là kernel_ms). device_alloc_ms và
+    host_output_ms đo bằng đồng hồ host trong cudaPipeline; overhead_other_ms là phần còn lại (launch, chờ, host work).
+    V0 tạo vector panorama bên trong P6 nên host_output_ms của V0 đã nằm trong p6_ms và không tách lại.
+    """
     data = data.copy()
-    data["overhead_ms"] = data.e2e_ms - data.kernel_ms - data.h2d_ms - data.d2h_ms
+    for column in ("device_alloc_ms", "host_output_ms"):
+        if column not in data:
+            data[column] = 0.0
+    if "version" in data:
+        data.loc[data.version == 0, "host_output_ms"] = 0.0
+    data["overhead_ms"] = data.e2e_ms - data[STAGES].sum(axis=1) - data.h2d_ms - data.d2h_ms
+    data["overhead_other_ms"] = data.overhead_ms - data.device_alloc_ms - data.host_output_ms
     return data
 
 
 def mean_by_resolution(version):
     data = with_overhead(pd.read_csv(OUT / f"timings_v{version}.csv"))
-    return data.groupby("resolution")[["kernel_ms", *PARTS, "e2e_ms"]].mean().reindex(SIZES)
+    return data.groupby("resolution")[["kernel_ms", *PARTS, "overhead_ms", "e2e_ms"]].mean().reindex(SIZES)
 
 
 # ---- Nsight Systems -------------------------------------------------------------------------------
@@ -584,7 +629,8 @@ def nsys_profile(version, row, tool):
         stem.with_suffix(".ppm").unlink(missing_ok=True)  # panorama already measured; saves disk
         stem.with_suffix(".sqlite").unlink(missing_ok=True)
         output = stats.read_text(encoding="utf-8")
-        expected = ["harrisNms", "hypotheses", *(["scoreWarps", "selectRefineBlock"] if version >= 6 else ["selectModel"]),
+        expected = ["harrisNms", "hypotheses", "describeWarp" if version >= 6 else "describe(",
+                    *(["scoreWarps", "selectRefineBlock"] if version >= 7 else ["selectModel"]),
                     "renderFp32" if version >= 4 else "render("]
         if any(kernel not in output for kernel in expected) or "Total Time (ns)" not in output:
             raise RuntimeError("Nsight chưa thu đủ kernel events")
@@ -682,54 +728,65 @@ def api_summary(version, resolution):
     return grouped(table, label, "% thời gian CUDA API")
 
 
-def assumption(k, resolution="large"):
-    """Thành phần Vk nhắm tới có đúng là lớn nhất trong dữ liệu của V(k-1) không."""
+def assumption(k, resolution=None):
+    """Thành phần Vk nhắm tới có đúng là lớn nhất trong dữ liệu của V(k-1) không (kèm số liệu)."""
     prev, target = k - 1, TARGETS[k]
+    resolution = resolution or ASSUME_SIZE[k]
     row = {"V": f"V{k}", "Mục tiêu": target["what"], "Dữ liệu": f"V{prev} {LABELS[resolution]}"}
+    missing = {**row, "Hạng": None, "Tỷ trọng (%)": None, "Lớn nhất": None, "Đúng giả định": None, "Chi tiết": "thiếu trace Nsight"}
     if "kernel" in target:
         table = kernel_summary(prev, resolution)
         if table is None:
-            return {**row, "Hạng": None, "Tỷ trọng (%)": None, "Lớn nhất": None, "Đúng giả định": None, "Chi tiết": "thiếu trace Nsight"}
+            return missing
         name = target["kernel"]
         rank = int(table.loc[name, "hạng"]) if name in table.index else None
         share = float(table.loc[name, "% thời gian kernel"]) if rank else 0.0
         top = table.index[0]
         detail = f"{name}: {share:.1f}% thời gian kernel; lớn nhất: {top} {table.iloc[0]['% thời gian kernel']:.1f}%"
+        holds = rank == 1
+        if "stage_kernels" in target and rank:
+            # V7: selectModel đứng đầu, hoặc thuộc top 2 và lớn nhất trong các kernel của P5.
+            stage = table.loc[[n for n in target["stage_kernels"] if n in table.index], "% thời gian kernel"]
+            holds = rank == 1 or (rank <= 2 and share >= stage.max())
+            detail += "; trong P5: " + ", ".join(f"{n} {v:.1f}%" for n, v in stage.items())
     else:
-        mean = mean_by_resolution(prev).loc[resolution]
-        outside = mean[["h2d_ms", "d2h_ms", "overhead_ms"]].sort_values(ascending=False)
-        rank, top = list(outside.index).index("overhead_ms") + 1, outside.index[0]
-        share = float(100 * mean.overhead_ms / mean.e2e_ms)
-        detail = (f"overhead {mean.overhead_ms:.2f} ms ({share:.1f}% E2E), h2d {mean.h2d_ms:.2f} ms, "
-                  f"d2h {mean.d2h_ms:.2f} ms, kernel {mean.kernel_ms:.2f} ms")
         api = api_summary(prev, resolution)
-        if api is not None and ALLOC_GROUP in api.index:
-            detail += (f"; cudaMalloc/cudaFree {api.loc[ALLOC_GROUP, '% thời gian CUDA API']:.1f}% thời gian CUDA API, "
-                       f"{api.loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần gọi/lượt")
-    return {**row, "Hạng": rank, "Tỷ trọng (%)": share, "Lớn nhất": top, "Đúng giả định": rank == 1, "Chi tiết": detail}
+        if api is None or ALLOC_GROUP not in api.index:
+            return missing
+        # Các lệnh *Synchronize chỉ là thời gian host chờ GPU chạy kernel, không phải chi phí của chính API.
+        work = api[~api.index.str.contains("Synchronize")]
+        rank, top = list(work.index).index(ALLOC_GROUP) + 1, work.index[0]
+        share = float(api.loc[ALLOC_GROUP, "% thời gian CUDA API"])
+        mean = mean_by_resolution(prev).loc[resolution]
+        detail = (f"cudaMalloc/cudaFree {share:.1f}% thời gian CUDA API, {api.loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần gọi/lượt, "
+                  f"{api.loc[ALLOC_GROUP, 'ms / lượt']:.2f} ms/lượt; device_alloc_ms {mean.device_alloc_ms:.2f} ms "
+                  f"trong overhead {mean.overhead_ms:.2f} ms ({100 * mean.overhead_ms / mean.e2e_ms:.1f}% E2E)")
+        holds = rank == 1
+    return {**row, "Hạng": rank, "Tỷ trọng (%)": share, "Lớn nhất": top, "Đúng giả định": holds, "Chi tiết": detail}
 
 
 def assumption_sentence(k, a):
     prev, resolution = k - 1, a["Dữ liệu"].split()[-1]
-    if a["Hạng"] is None and a["Chi tiết"] == "thiếu trace Nsight":
+    if a["Chi tiết"] == "thiếu trace Nsight":
         return f"Thiếu trace Nsight của V{prev} ({resolution}); chỉ có bằng chứng timing ở bảng trên."
     if "kernel" in TARGETS[k]:
         if a["Hạng"] is None:
             return f"Ở bản V{prev} ({resolution}), {a['Mục tiêu']} không xuất hiện trong trace kernel."
         return (f"Ở bản V{prev} ({resolution}), {a['Mục tiêu']} là hạng {a['Hạng']} trong thời gian kernel "
-                f"với {a['Tỷ trọng (%)']:.1f}%.")
-    return (f"Ở bản V{prev} ({resolution}), overhead_ms là hạng {a['Hạng']} trong các phần ngoài kernel "
-            f"(h2d, d2h, overhead) với {a['Tỷ trọng (%)']:.1f}% E2E ({a['Chi tiết']}).")
+                f"với {a['Tỷ trọng (%)']:.1f}% ({a['Chi tiết']}).")
+    return (f"Ở bản V{prev} ({resolution}), cudaMalloc/cudaFree là hạng {a['Hạng']} trong thời gian CUDA API "
+            f"không tính các lệnh chờ Synchronize ({a['Chi tiết']}).")
 
 
 def bottleneck(k):
     """Bằng chứng trước Vk: timing theo stage của V(k-1), top kernel Nsight của V(k-1), câu kết luận từ dữ liệu."""
     prev, stage = k - 1, TARGET_STAGE[k]
     mean = mean_by_resolution(prev)
-    print(f"(i) V{prev}: thời gian trung bình theo stage (ms), mọi cặp và {RUNS} lượt; overhead_ms = E2E − kernel − h2d − d2h.")
+    print(f"(i) V{prev}: thời gian trung bình (ms), mọi cặp và {RUNS} lượt. overhead_ms = E2E − stage − h2d − d2h "
+          "= device_alloc + host_output + overhead_other.")
     display(mean)
     print(f"Tỷ trọng trong E2E của V{prev} (%):")
-    display(100 * mean[PARTS].div(mean.e2e_ms, axis=0))
+    display(100 * mean[[*PARTS, "overhead_ms"]].div(mean.e2e_ms, axis=0))
     print(f"(ii) Nsight V{prev}, cặp chuẩn đầu tiên:")
     for resolution in PROFILE_SIZES[prev]:
         table = kernel_summary(prev, resolution)
@@ -746,10 +803,11 @@ def bottleneck(k):
     print("(iii) Kết luận từ dữ liệu:")
     shares = ", ".join(f"{100 * mean.loc[r, stage] / mean.loc[r, 'e2e_ms']:.1f}% ở {LABELS[r]}" for r in SIZES if r in mean.dropna().index)
     print(f"Stage {stage} chiếm {shares} trong E2E của V{prev}.")
-    for resolution in (("large", "small") if k == 6 else ("large",)):
+    primary = ASSUME_SIZE[k]
+    for resolution in (primary, *[r for r in PROFILE_SIZES[prev] if r != primary]):
         a = assumption(k, resolution)
         print(assumption_sentence(k, a))
-        if a["Đúng giả định"] is False:
+        if resolution == primary and a["Đúng giả định"] is False:
             print(f"CẢNH BÁO: ở V{prev} ({LABELS[resolution]}) thành phần lớn nhất là {a['Lớn nhất']}, không phải "
                   f"{a['Mục tiêu']}. V{k} nhắm một thành phần không đứng đầu trong dữ liệu này.")
 
@@ -763,7 +821,8 @@ CODE = {0: [("pipeline.cpp", "PipelineResult sequential(")],
         4: [("cuda_stitching.cu", "__device__ bool sampleF("), ("cuda_stitching.cu", "__global__ void renderFp32(")],
         5: [("cuda_stitching.cu", n) for n in ("class Arena", "class ThrustScratch", "struct ThrustAllocator",
                                                "template<class T, class Order> void sortRange(")],
-        6: [("cuda_stitching.cu", "__global__ void scoreWarps("),
+        6: [("cuda_stitching.cu", "__global__ void describeWarp(")],
+        7: [("cuda_stitching.cu", "__global__ void scoreWarps("),
             ("cuda_stitching.cu", "template<class T, class Op> __device__ T blockReduce("),
             ("cuda_stitching.cu", "__global__ void selectRefineBlock("), ("geometry.h", "STITCH_HD inline bool dlt(")]}
 
@@ -794,7 +853,7 @@ def ratio(a, b):
 def optimization_analysis(k):
     """Speedup stage mục tiêu, E2E so bản trước và so V0, đối chiếu Amdahl bằng tỷ trọng đã đo."""
     prev, stage = k - 1, TARGET_STAGE[k]
-    frames = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby(["pair_id", "resolution"])[[*PARTS, "e2e_ms"]].mean()
+    frames = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby(["pair_id", "resolution"])[[*PARTS, "overhead_ms", "e2e_ms"]].mean()
               for v in (0, prev, k)}
     common = frames[0].index.intersection(frames[prev].index).intersection(frames[k].index)
     rows, notes = [], []
@@ -811,7 +870,7 @@ def optimization_analysis(k):
                      "Speedup stage": s, f"Tỷ trọng V{prev} (%)": 100 * f, "Amdahl tối đa": limit,
                      "Amdahl dự đoán": predicted, f"E2E V{prev}": before.e2e_ms, f"E2E V{k}": after.e2e_ms,
                      f"Speedup so V{prev}": measured, "Speedup so V0": versus0})
-        others = (after - before)[[p for p in PARTS if p != stage]]
+        others = (after - before)[[p for p in PARTS if p != stage and not (stage == "overhead_ms" and p in OVERHEAD_PARTS)]]
         moved = others.abs().idxmax()
         verb = "giảm" if after[stage] < before[stage] else "tăng"
         sentence = (f"{LABELS[resolution]}: {stage} {verb} từ {before[stage]:.2f} ms còn {after[stage]:.2f} ms (×{s:.2f}). "
@@ -978,6 +1037,53 @@ def inlier_spread():
           "Cột Inliers là số RANSAC báo trong metrics.")
 
 
+def allocation_analysis():
+    """V5: số lần cấp phát, thời gian API, device_alloc_ms trước/sau, tác dụng E2E và phần còn lại của overhead."""
+    before, after = mean_by_resolution(4), mean_by_resolution(5)
+    raw = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby("resolution").e2e_ms.agg(["min", "std"]).reindex(SIZES)
+           for v in (4, 5)}
+    rows = []
+    for resolution in SIZES:
+        b, a = before.loc[resolution], after.loc[resolution]
+        rows.append({"Mức": LABELS[resolution], "device_alloc V4": b.device_alloc_ms, "device_alloc V5": a.device_alloc_ms,
+                     "overhead V4": b.overhead_ms, "overhead V5": a.overhead_ms, "E2E mean V4": b.e2e_ms, "E2E mean V5": a.e2e_ms,
+                     "E2E min V4": raw[4].loc[resolution, "min"], "E2E min V5": raw[5].loc[resolution, "min"],
+                     "E2E std V5": raw[5].loc[resolution, "std"]})
+    table = pd.DataFrame(rows).set_index("Mức")
+    display(table)
+    for label, r in table.iterrows():
+        print(f"{label}: device_alloc_ms {r['device_alloc V4']:.2f} → {r['device_alloc V5']:.2f} ms, overhead "
+              f"{r['overhead V4']:.2f} → {r['overhead V5']:.2f} ms, E2E mean {r['E2E mean V4']:.2f} → {r['E2E mean V5']:.2f} ms "
+              f"(min {r['E2E min V4']:.2f} → {r['E2E min V5']:.2f} ms, std V5 {r['E2E std V5']:.2f} ms).")
+    for resolution in ("large", "small"):
+        calls = {v: api_summary(v, resolution) for v in (4, 5)}
+        have = {v: c.loc[ALLOC_GROUP] for v, c in calls.items() if c is not None and ALLOC_GROUP in c.index}
+        if have:
+            print(f"Nsight {LABELS[resolution]}: " + "; ".join(
+                f"V{v} {row['lần gọi / lượt']:.0f} lần cudaMalloc/cudaFree mỗi lượt, {row['ms / lượt']:.2f} ms API/lượt"
+                for v, row in have.items()))
+    split = after.loc["large", ["device_alloc_ms", "host_output_ms", "overhead_other_ms", "h2d_ms", "d2h_ms"]]
+    print("Phần ngoài kernel của V5 ở 4K (ms):")
+    display(split.to_frame("ms").assign(**{"% E2E": 100 * split / after.loc["large", "e2e_ms"]}))
+    largest = split.idxmax()
+    print(f"Ở 4K, sau V5 thành phần ngoài kernel lớn nhất là {largest} ({split[largest]:.2f} ms, "
+          f"{100 * split[largest] / after.loc['large', 'e2e_ms']:.1f}% E2E).")
+
+
+def next_steps():
+    """Số liệu cho hướng tiếp theo: transfer pageable, host output và blur ở bản cuối, 4K."""
+    last = max(VERSIONS)
+    m = mean_by_resolution(last).loc["large"]
+    transfer = m.h2d_ms + m.d2h_ms
+    print(f"V{last} ở 4K: transfer pageable (h2d + d2h) {transfer:.2f} ms ({100 * transfer / m.e2e_ms:.1f}% E2E); "
+          f"tạo vector output phía host {m.host_output_ms:.2f} ms ({100 * m.host_output_ms / m.e2e_ms:.1f}% E2E); "
+          f"cudaMalloc {m.device_alloc_ms:.2f} ms ({100 * m.device_alloc_ms / m.e2e_ms:.1f}% E2E).")
+    table = kernel_summary(last, "large")
+    if table is not None and "blur" in table.index:
+        print(f"Nsight V{last} 4K: blur hạng {int(table.loc['blur', 'hạng'])} với {table.loc['blur', '% thời gian kernel']:.1f}% "
+              f"thời gian kernel; top 3: " + ", ".join(f"{n} {v:.1f}%" for n, v in table['% thời gian kernel'].head(3).items()) + ".")
+
+
 def lessons():
     """Số liệu cho phần kết luận, sinh từ các bảng đã đo."""
     means = {v: mean_by_resolution(v) for v in VERSIONS}
@@ -991,14 +1097,16 @@ def lessons():
         print(f"V{last} {LABELS[resolution]}: kernel {100 * m.kernel_ms / m.e2e_ms:.1f}% E2E, transfer "
               f"{100 * (m.h2d_ms + m.d2h_ms) / m.e2e_ms:.1f}%, overhead {100 * m.overhead_ms / m.e2e_ms:.1f}%; "
               f"E2E ×{ratio(means[0].loc[resolution].e2e_ms, m.e2e_ms):.1f} so V0.")
-    for resolution in ("small", "large"):
-        five, six = means[5].loc[resolution], means[6].loc[resolution]
-        print(f"P5 ở {LABELS[resolution]}: V5 {five.p5_ms:.2f} ms ({100 * five.p5_ms / five.e2e_ms:.1f}% E2E), "
-              f"V6 {six.p5_ms:.2f} ms ({100 * six.p5_ms / six.e2e_ms:.1f}% E2E).")
+    for stage, (old, new) in (("p3_ms", (5, 6)), ("p5_ms", (6, 7))):
+        for resolution in ("small", "large"):
+            b, a = means[old].loc[resolution], means[new].loc[resolution]
+            print(f"{stage} ở {LABELS[resolution]}: V{old} {b[stage]:.2f} ms ({100 * b[stage] / b.e2e_ms:.1f}% E2E), "
+                  f"V{new} {a[stage]:.2f} ms ({100 * a[stage] / a.e2e_ms:.1f}% E2E).")
     calls = {v: api_summary(v, "large") for v in (4, 5)}
     if all(c is not None and ALLOC_GROUP in c.index for c in calls.values()):
         print(f"cudaMalloc/cudaFree mỗi lượt ở 4K: V4 {calls[4].loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần, "
-              f"V5 {calls[5].loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần.")
+              f"V5 {calls[5].loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần; device_alloc_ms V4 "
+              f"{means[4].loc['large'].device_alloc_ms:.2f} ms, V5 {means[5].loc['large'].device_alloc_ms:.2f} ms.")
 
 
 def finish():

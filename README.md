@@ -2,7 +2,7 @@
 
 **Nhóm 09 — CSC14120 — Final Project**
 
-Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V0–V6; notebook giữ cách trình bày tiếng Việt, bảng tham số và gallery như báo cáo Midterm.
+Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V0–V7; notebook giữ cách trình bày tiếng Việt, bảng tham số và gallery như báo cáo Midterm.
 
 ## Cách chạy trên Colab
 
@@ -11,7 +11,7 @@ Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chọn V
 3. Cell dữ liệu tải `Group09_Dataset.zip` từ [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256 (`DATASET_URL`/`DATASET_HASH` ở đầu `src/final_support.py`). Muốn dùng dataset khác, upload ZIP tên `Group09_Dataset.zip` vào **Files** trước khi chạy; ZIP upload được ưu tiên hơn bản trên Release. Không tải được và không có ZIP thì cell dừng với thông báo lỗi.
 4. Ô cuối lưu notebook có outputs, PDF, HTML và ZIP kết quả.
 
-`probe/probe_v1_v6.ipynb` là notebook kiểm tra nhanh V0–V6 trên Colab (build, `check_final.py`, đo một cặp ở ba mức, Nsight).
+`probe/probe_v1_v6.ipynb` là notebook kiểm tra nhanh V0–V7 trên Colab (build, `check_final.py`, đo một cặp ở ba mức, Nsight).
 
 ## Dataset
 
@@ -57,11 +57,12 @@ Ràng buộc: ít nhất 4 cặp, cặp `standard` thuộc ít nhất 3 `site` k
 | V3 | Giữ V2; Harris (P2) cộng dồn bằng int32 chính xác thay FP64 |
 | V4 | Giữ V3; render panorama (P6) bằng FP32 thay FP64 |
 | V5 | Giữ V4; một `cudaMalloc` (arena) cho mọi workspace biết trước kích thước, allocator riêng cho bộ nhớ tạm của Thrust sort; output giống V4 từng byte |
-| V6 | Giữ V5; P5 hợp tác: một warp chấm inlier mỗi hypothesis, một block chọn model và refine (thay `selectModel<<<1,1>>>`) |
+| V6 | Giữ V5; descriptor (P3) một warp mỗi keypoint: moment nguyên cộng theo warp, 256 phép so sánh chia cho 32 lane và gom bằng `__ballot_sync`; output giống V5 từng byte |
+| V7 | Giữ V6; P5 hợp tác: một warp chấm inlier mỗi hypothesis, một block chọn model và refine (thay `selectModel<<<1,1>>>`) |
 
 Cùng config: FAST-9/Harris/NMS, 8 octave scale 1,2, tối đa 2.000 keypoint/ảnh, rotated BRIEF 256 bit, Hamming ratio 0,8 với kiểm tra tương hỗ, normalized DLT với 2.000 RANSAC hypotheses, inverse bilinear warp và feather theo biên ảnh. Tọa độ keypoint theo tâm pixel thực của mỗi octave. Threshold RANSAC mặc định CLI là 3 px. Notebook scale theo input_width/800.
 
-V0 Final có blur preprocessing, sampling xorshift theo hypothesis và feather giải tích, nên được đo lại độc lập với V0 Midterm. Mọi thay đổi này áp dụng cho cả V0–V6. Source của Midterm và `Group09_Midterm.ipynb` vẫn được giữ để tham khảo.
+V0 Final có blur preprocessing, sampling xorshift theo hypothesis và feather giải tích, nên được đo lại độc lập với V0 Midterm. Mọi thay đổi này áp dụng cho cả V0–V7. Source của Midterm và `Group09_Midterm.ipynb` vẫn được giữ để tham khảo.
 
 ## Cấu trúc
 
@@ -81,7 +82,7 @@ src/
 ├── main.cu                         # Entry point; build chọn Final hoặc Midterm
 ├── pipeline.cpp / pipeline.h       # V0 Final, CLI, timing và metrics
 ├── geometry.h                      # DLT (chuẩn hoá / cộng AᵀA / giải), RANSAC, render chung CPU/device
-├── cuda_stitching.cu               # V1–V6, mọi stage GPU
+├── cuda_stitching.cu               # V1–V7, mọi stage GPU
 ├── common.h / cuda_utils.cuh       # I/O và compiler detection
 ├── versions.h / stb_impl.cpp       # Entry point cũ và PPM RGB8
 ├── v0_stitching.cpp                # Pipeline Midterm độc lập
@@ -128,22 +129,22 @@ python -c "import sys; sys.path.insert(0, 'src'); import final_support as r; r.r
 
 ```bash
 ./build/stitch left.ppm right.ppm panorama.ppm --version 0 --runs 5
-./build/stitch left.ppm right.ppm panorama.ppm --version 6 --runs 10 --metrics result.json
+./build/stitch left.ppm right.ppm panorama.ppm --version 7 --runs 10 --metrics result.json
 python src/check_final.py
 ```
 
-CLI dùng binary P6 RGB8, maxval=255. Helper tự giải mã JPEG/PNG của dataset và chuyển thành PPM trước timing. `--runs` mặc định 5, có một warm-up trong cùng tiến trình. `--trace trace.json` xuất fingerprint grayscale và pyramid, keypoint, descriptor và matches bên ngoài E2E. Output gồm panorama và JSON chứa raw timings, H B→A, counts, hypothesis RANSAC được chọn (`ransac_iteration`) và GPU/runtime metadata. Helper lưu thêm `measurement.json` để kiểm tra source, binary, phiên đo, input và các đầu ra so sánh.
+CLI dùng binary P6 RGB8, maxval=255. Helper tự giải mã JPEG/PNG của dataset và chuyển thành PPM trước timing. `--runs` mặc định 5, có một warm-up trong cùng tiến trình. `--trace trace.json` xuất fingerprint grayscale và pyramid, keypoint, descriptor và matches bên ngoài E2E. Cột timing gồm p1–p6, kernel, h2d, d2h, e2e và hai khoảng host trong E2E: `device_alloc_ms` (mọi `cudaMalloc` của lượt) và `host_output_ms` (cấp phát và khởi tạo vector panorama phía host; ở V0 nằm trong P6). Output gồm panorama và JSON chứa raw timings, H B→A, counts, hypothesis RANSAC được chọn (`ransac_iteration`) và GPU/runtime metadata. Helper lưu thêm `measurement.json` để kiểm tra source, binary, phiên đo, input và các đầu ra so sánh.
 
 CPU clock là high_resolution_clock; GPU stage/transfer dùng CUDA events. E2E loại disk I/O, gồm allocation/work/output về host, không gồm teardown sau khi output sẵn sàng. `kernel_ms` là tổng khoảng events stage, gồm dispatch/Thrust gaps; Nsight trace mới tách duration từng kernel. Từ V2, scalar count transfer trong compaction được đo riêng vào d2h. Notebook dùng 10 lượt đo mỗi cấu hình. Bảng báo mean/min/std, speedup so V0 và bản trước; failure được lưu, không gán timing giả.
 
 ```text
 output/final/
 ├── environment.json, inputs.csv, correctness.csv
-├── timings_v0.csv ... timings_v6.csv
+├── timings_v0.csv ... timings_v7.csv
 ├── checks_v*.json, failures_v*.json
 ├── summary.csv, comparison.csv, comparison.png, breakdown.png
-├── profiling/, readiness.json       # Nsight V1–V6 ở 4K, thêm 720p cho V5–V6 (kernel, transfer, CUDA API)
-└── <pair>/<resolution>/v<0..6>/     # Panorama, raw metrics, trace, provenance và run.log
+├── profiling/, readiness.json       # Nsight V1–V7 ở 4K, thêm 720p cho V5–V7 (kernel, transfer, CUDA API)
+└── <pair>/<resolution>/v<0..7>/     # Panorama, raw metrics, trace, provenance và run.log
 ```
 
 ## Notebook và xuất báo cáo
@@ -168,7 +169,7 @@ PDF notebook và PDF slide của lần chạy cuối được đính kèm ở [R
 
 **Video:** chưa có; nhóm quay 20–30 phút, upload YouTube Unlisted, thêm link ở đây và trong notebook. Không upload video lên Moodle.
 
-Phần triển khai/tài liệu Final có hỗ trợ OpenAI Codex và Anthropic Claude để phát triển code (gồm V2–V6), debugging, thiết kế kiểm tra, notebook và slide. Nhóm chịu trách nhiệm kiểm chứng, sửa và giải thích được code trong bảo vệ.
+Phần triển khai/tài liệu Final có hỗ trợ OpenAI Codex và Anthropic Claude để phát triển code (gồm V2–V7), debugging, thiết kế kiểm tra, notebook và slide. Nhóm chịu trách nhiệm kiểm chứng, sửa và giải thích được code trong bảo vệ.
 
 Nguồn phương pháp: Rublee et al. (ORB, 2011), Rosten & Drummond (FAST, 2006), Lowe (ratio test, 2004), Hartley & Zisserman (normalized DLT, 2004), Fischler & Bolles (RANSAC, 1981), Golub & Van Loan (Jacobi, 2013), Szeliski (warping/blending, 2022). Xem khai báo tại module và References trong notebook.
 

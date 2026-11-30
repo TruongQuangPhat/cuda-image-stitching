@@ -23,6 +23,8 @@ struct PipelineResult {
     warping::RgbImage panorama;
     std::array<double, 6> stage_ms{};
     double kernel_ms = 0, h2d_ms = 0, d2h_ms = 0, e2e_ms = 0;
+    // Host-clock parts of E2E: every cudaMalloc of the call, and allocating/zeroing the host panorama vector.
+    double device_alloc_ms = 0, host_output_ms = 0;
     std::array<double, 9> H{};
     int keypoints_a = 0, keypoints_b = 0, matches = 0, inliers = 0;
     int ransac_iteration = -1; // hypothesis RANSAC kept (before refinement); must match V0

@@ -1,7 +1,8 @@
 // V1: straightforward GPU stages. Each later version keeps every earlier optimization and adds one idea:
 // V2 compacts corners before sorting; V3 accumulates Harris sums in exact int32; V4 renders the panorama
 // in FP32 instead of FP64; V5 takes every fixed-size device buffer from one arena and feeds Thrust a
-// grow-only scratch allocator; V6 runs P5 cooperatively (warp scoring, block selection and refinement).
+// grow-only scratch allocator; V6 describes each keypoint with one warp; V7 runs P5 cooperatively
+// (warp scoring, block selection and refinement).
 // Algorithms match orb.cpp / matching.cpp and the shared geometry.h reference.
 #include "pipeline.h"
 #include "geometry.h"
@@ -321,6 +322,48 @@ __global__ void describe(const unsigned char* image, const unsigned char* smooth
     }
     descriptors[i] = descriptor;
 }
+// V6: one warp per keypoint instead of one thread. Same arithmetic as describe(), so angle and bits are identical:
+// 1. orientation: lane l handles column dx = l-15 of the circular patch for every row; integer moments are
+//    summed with a warp shuffle (exact), then lane 0's atan2f sees the same m10, m01 as describe();
+// 2. 256 tests: for word w, lane l evaluates test 32*w+l with the same rotation formula, and __ballot_sync
+//    packs the 32 results so that bit l of word w is test 32*w+l, the order describe() uses.
+__global__ void describeWarp(const unsigned char* image, const unsigned char* smoothed,
+                             int width, int height, int original_width, int original_height,
+                             int octave, const int* pattern,
+                             Feature* features, Descriptor* descriptors) {
+    const int i = (blockIdx.x*blockDim.x+threadIdx.x)/32, lane = threadIdx.x&31;
+    // Warp-uniform exit: every lane of a warp has the same keypoint i.
+    if (i >= kFeatures || !features[i].valid || features[i].octave != octave) return;
+    const Feature k = features[i];
+    const int cx = static_cast<int>(lround((static_cast<double>(k.x)+0.5)*width/original_width-0.5));
+    const int cy = static_cast<int>(lround((static_cast<double>(k.y)+0.5)*height/original_height-0.5));
+    long long m10 = 0, m01 = 0;
+    const int dx = lane-15;
+    for (int dy = -15; dy <= 15; ++dy) {
+        const int limit = static_cast<int>(floor(sqrt(static_cast<double>(225-dy*dy))));
+        if (lane < 31 && dx >= -limit && dx <= limit) {
+            const int pixel = image[(cy+dy)*width+cx+dx]; m10 += dx*pixel; m01 += dy*pixel;
+        }
+    }
+    for (int offset = 16; offset; offset /= 2) {
+        m10 += __shfl_down_sync(0xffffffffu,m10,offset);
+        m01 += __shfl_down_sync(0xffffffffu,m01,offset);
+    }
+    float angle = 0;
+    if (!lane) angle = m10 || m01 ? atan2f(static_cast<float>(m01),static_cast<float>(m10)) : 0;
+    angle = __shfl_sync(0xffffffffu,angle,0);
+    const float cs = cosf(angle), sn = sinf(angle);
+    Descriptor descriptor{};
+    for (int w = 0; w < 8; ++w) {
+        const int bit = 32*w+lane;
+        const int ax = static_cast<int>(lroundf(cs*pattern[bit*4]-sn*pattern[bit*4+1]));
+        const int ay = static_cast<int>(lroundf(sn*pattern[bit*4]+cs*pattern[bit*4+1]));
+        const int bx = static_cast<int>(lroundf(cs*pattern[bit*4+2]-sn*pattern[bit*4+3]));
+        const int by = static_cast<int>(lroundf(sn*pattern[bit*4+2]+cs*pattern[bit*4+3]));
+        descriptor.words[w] = __ballot_sync(0xffffffffu,smoothed[(cy+ay)*width+cx+ax] < smoothed[(cy+by)*width+cx+bx]);
+    }
+    if (!lane) { features[i].angle = angle; descriptors[i] = descriptor; }
+}
 __device__ int hamming(const Descriptor& a, const Descriptor& b) {
     int sum = 0;
     for (int i = 0; i < 8; ++i) sum += __popc(a.words[i]^b.words[i]);
@@ -581,11 +624,14 @@ void detection(DeviceImage& image, unsigned char* temporary, unsigned char* scor
     check(cudaMemcpyAsync(image.features.p,image.candidates.p,kFeatures*sizeof(Feature),cudaMemcpyDeviceToDevice));
     sortRange(scratch,image.features.p,image.features.p+kFeatures,FeatureOrder{false});
 }
-void description(DeviceImage& image, unsigned char* temporary, const int* pattern) {
+void description(DeviceImage& image, unsigned char* temporary, const int* pattern, int version) {
     for (std::size_t i = 0; i < image.levels.size(); ++i) {
         const auto& l = *image.levels[i];
+        // P3 smoothing: the descriptor compares pixels of a blurred copy of each octave.
         blur<<<(l.width*l.height+255)/256,256>>>(l.pixels.p,temporary,l.width,l.height);
-        describe<<<(kFeatures+127)/128,128>>>(l.pixels.p,temporary,l.width,l.height,image.width,image.height,
+        if (version >= 6) describeWarp<<<(kFeatures*32+127)/128,128>>>(l.pixels.p,temporary,l.width,l.height,
+            image.width,image.height,static_cast<int>(i),pattern,image.features.p,image.descriptors.p);
+        else describe<<<(kFeatures+127)/128,128>>>(l.pixels.p,temporary,l.width,l.height,image.width,image.height,
             static_cast<int>(i),pattern,image.features.p,image.descriptors.p);
     }
 }
@@ -627,7 +673,12 @@ std::string cudaEnvironment() {
 }
 
 PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage& b, const PipelineConfig& config) {
-    const auto begin = std::chrono::steady_clock::now();
+    using Steady = std::chrono::steady_clock;
+    const auto since = [](Steady::time_point start) { return std::chrono::duration<double,std::milli>(Steady::now()-start).count(); };
+    const auto begin = Steady::now();
+    // Host-clock split of the E2E part outside the stage events (no effect on results):
+    // device_alloc_ms = every cudaMalloc of this call (buffers or arena, plus the panorama).
+    const auto alloc_start = Steady::now();
     const auto max_pixels = std::max(static_cast<std::size_t>(a.width)*a.height,static_cast<std::size_t>(b.width)*b.height);
     // V5: the arena is created here, inside the E2E interval of this call, exactly where V1-V4 call cudaMalloc.
     // It is freed when this call returns: nothing is kept across --runs iterations or carried over from the warm-up.
@@ -655,6 +706,7 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
     Buffer<PointPair> points(kFeatures,pool); Buffer<Model> models(kIterations,pool); Buffer<Status> status(1,pool);
     std::unique_ptr<ThrustScratch> scratch;
     if (pool) scratch = std::make_unique<ThrustScratch>(pool->take(thrust_bytes),thrust_bytes);
+    double device_alloc_ms = since(alloc_start);
     Timer timer; PipelineResult out; Status host;
     const auto coordinates = orb::patternCoordinates();
     out.h2d_ms = timer.measure([&] {
@@ -676,16 +728,16 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
         countFeatures<<<1,1>>>(da.features.p,db.features.p,status.p);
     });
     out.stage_ms[1] = std::max(0.0,out.stage_ms[1]-control_ms);
-    out.stage_ms[2] = timer.measure([&] { description(da,temporary.p,pattern.p); description(db,temporary.p,pattern.p); });
+    out.stage_ms[2] = timer.measure([&] { description(da,temporary.p,pattern.p,config.version); description(db,temporary.p,pattern.p,config.version); });
     out.stage_ms[3] = timer.measure([&] {
         matchBasic<<<(kFeatures+127)/128,128>>>(da.descriptors.p,db.descriptors.p,status.p,matches.p);
         reverseNearest<<<(kFeatures+127)/128,128>>>(da.descriptors.p,db.descriptors.p,status.p,reverse.p);
         gather<<<1,1>>>(matches.p,compact.p,points.p,da.features.p,db.features.p,reverse.p,status.p);
     });
     out.stage_ms[4] = timer.measure([&] {
-        // V6: hypotheses only fit H; one warp scores each hypothesis; one block selects and refines.
-        hypotheses<<<(kIterations+31)/32,32>>>(points.p,status.p,models.p,config.threshold,config.version >= 6);
-        if (config.version >= 6) {
+        // V7: hypotheses only fit H; one warp scores each hypothesis; one block selects and refines.
+        hypotheses<<<(kIterations+31)/32,32>>>(points.p,status.p,models.p,config.threshold,config.version >= 7);
+        if (config.version >= 7) {
             scoreWarps<<<(kIterations*32+127)/128,128>>>(points.p,status.p,models.p,config.threshold);
             selectRefineBlock<<<1,kP5Threads>>>(models.p,points.p,status.p,inliers.p,config.threshold,a.width,a.height,b.width,b.height);
         } else selectModel<<<1,1>>>(models.p,points.p,status.p,inliers.p,config.threshold,a.width,a.height,b.width,b.height);
@@ -702,14 +754,18 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
             +" device bytes; "+std::to_string(free_bytes)+" available");
     // Canvas size is only known after P5 copies Status back, so the panorama cannot be in the arena planned
     // before H2D. It stays a separate cudaMalloc in every version, after the cudaMemGetInfo check above.
+    const auto panorama_start = Steady::now();
     Buffer<unsigned char> panorama(panorama_bytes);
+    out.device_alloc_ms = device_alloc_ms+since(panorama_start);
     out.stage_ms[5] = timer.measure([&] {
         if (config.version >= 4) renderFp32<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama.p);
         else render<<<(pixels+255)/256,256>>>(da.rgb.p,a.width,a.height,db.rgb.p,b.width,b.height,status.p,panorama.p);
     });
+    const auto output_start = Steady::now(); // host_output_ms: allocate and zero-fill the host panorama
     out.panorama = {host.canvas.width,host.canvas.height,std::vector<std::uint8_t>(panorama_bytes)};
+    out.host_output_ms = since(output_start);
     out.d2h_ms += timer.measure([&] { check(cudaMemcpyAsync(out.panorama.pixels.data(),panorama.p,out.panorama.pixels.size(),cudaMemcpyDeviceToHost)); });
-    out.e2e_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+    out.e2e_ms = since(begin);
     for (double time : out.stage_ms) out.kernel_ms += time;
     std::copy(host.model.h.v,host.model.h.v+9,out.H.begin());
     out.keypoints_a = host.na; out.keypoints_b = host.nb; out.matches = host.nm;

@@ -1,4 +1,4 @@
-"""Small integration check: known transforms, CPU/GPU agreement for V0-V6, CLI/failure paths.
+"""Small integration check: known transforms, CPU/GPU agreement for V0-V7, CLI/failure paths.
 
 Run after building: python src/check_final.py [--cpu-only]. Results are local
 verification, not the same-session Colab benchmark required for the final report.
@@ -68,7 +68,7 @@ for version in versions:
         checks.append({"test": "no_features", "version": version, "pass": True})
     else:
         raise AssertionError("Flat image must fail without producing a valid panorama")
-for args in (["--version", "7"], ["--version", "0.5"], ["--runs", "0"],
+for args in (["--version", "8"], ["--version", "0.5"], ["--runs", "0"],
              ["--threshold", "nan"], ["--unknown", "1"], ["--runs"]):
     try:
         report.runner.command(["./build/stitch", "missing.ppm", "missing.ppm", "unused.ppm", *args])
