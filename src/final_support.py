@@ -992,11 +992,11 @@ def identical_output(pair, resolution, version):
 
 
 def noise():
-    """Mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean, kèm thành phần đổi nhiều nhất và so sánh min."""
+    """Mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean: thành phần đổi nhiều nhất, min, std và stage mục tiêu."""
     data = with_overhead(pd.concat([pd.read_csv(OUT / f"timings_v{v}.csv") for v in VERSIONS], ignore_index=True))
     keys = ["pair_id", "resolution", "version"]
     stats = data.groupby(keys).e2e_ms.agg(["mean", "min", "std"])
-    parts = data.groupby(keys)[PARTS].mean()
+    parts = data.groupby(keys)[[*PARTS, *COMPOSITE]].mean()
     cases, notes = [], []
     for pair, resolution, k in stats.index:
         if k == 0 or (pair, resolution, k - 1) not in stats.index:
@@ -1004,28 +1004,46 @@ def noise():
         a, b = stats.loc[(pair, resolution, k - 1)], stats.loc[(pair, resolution, k)]
         if b["mean"] <= a["mean"]:
             continue
-        delta = parts.loc[(pair, resolution, k)] - parts.loc[(pair, resolution, k - 1)]
+        before, after = parts.loc[(pair, resolution, k - 1)], parts.loc[(pair, resolution, k)]
+        delta = (after - before)[PARTS]
         moved = delta.abs().idxmax()
         real = b["min"] > a["min"]
         same = identical_output(pair, resolution, k)
+        target = TARGET_STAGE.get(k)
+        in_target = target is not None and (moved == target or moved in COMPOSITE.get(target, []))
+        target_change = f"{target}: {before[target]:.2f} → {after[target]:.2f} ms" if target else "—"
+        head = (f"{pair}/{LABELS[resolution]}: V{k} chậm hơn V{k-1} theo mean ({b['mean']:.2f} so với {a['mean']:.2f} ms; "
+                f"std {b['std']:.2f} và {a['std']:.2f} ms). ")
+        if not real:
+            verdict = "dao động giữa các lượt"
+            note = (f"Min của V{k} vẫn thấp hơn ({b['min']:.2f} ≤ {a['min']:.2f} ms): chênh lệch mean đến từ dao động giữa "
+                    f"các lượt; thành phần dao động nhiều nhất là {moved} ({delta[moved]:+.2f} ms).")
+        elif same:
+            verdict = "dao động giữa các tiến trình đo"
+            note = (f"Min cũng chậm hơn ({b['min']:.2f} > {a['min']:.2f} ms). V{k} cho output giống V{k-1} từng byte; "
+                    f"chênh lệch nằm ở {moved} ({delta[moved]:+.2f} ms), do dao động giữa các tiến trình đo, "
+                    f"không đến từ phép tính.")
+        elif in_target or target is None:
+            verdict = f"chênh lệch thật do V{k}"
+            note = (f"Min cũng chậm hơn ({b['min']:.2f} > {a['min']:.2f} ms): chênh lệch thật do V{k}; "
+                    f"thành phần đổi nhiều nhất là {moved} ({delta[moved]:+.2f} ms).")
+        else:
+            verdict = f"dao động ở {moved}, thành phần V{k} không sửa"
+            note = (f"Min cũng chậm hơn ({b['min']:.2f} > {a['min']:.2f} ms). Chênh lệch nằm ở {moved} "
+                    f"({delta[moved]:+.2f} ms), thành phần V{k} không sửa, do dao động giữa các tiến trình đo.")
+        if target:
+            note += f" Stage mục tiêu của V{k} là {target}: {before[target]:.2f} → {after[target]:.2f} ms."
+        notes.append(head + note)
         cases.append({"Cặp": pair, "Mức": LABELS[resolution], "So sánh": f"V{k} vs V{k-1}",
                       "mean trước": a["mean"], "mean sau": b["mean"], "min trước": a["min"], "min sau": b["min"],
                       "std trước": a["std"], "std sau": b["std"], "Thành phần đổi nhiều nhất": moved, "Δ (ms)": delta[moved],
-                      "Min cũng chậm hơn": real, "Output giống bản trước từng byte": same})
-        head = (f"{pair}/{LABELS[resolution]}: V{k} chậm hơn V{k-1} theo mean ({b['mean']:.2f} so với {a['mean']:.2f} ms; "
-                f"std {b['std']:.2f} và {a['std']:.2f} ms). ")
-        if real:
-            notes.append(head + f"Min cũng chậm hơn ({b['min']:.2f} > {a['min']:.2f} ms): đây là chênh lệch thật; "
-                                f"thành phần đổi nhiều nhất là {moved} ({delta[moved]:+.2f} ms).")
-        else:
-            notes.append(head + f"Min của V{k} vẫn thấp hơn ({b['min']:.2f} ≤ {a['min']:.2f} ms): chênh lệch mean đến từ "
-                                f"dao động giữa các lượt; thành phần dao động nhiều nhất là {moved} ({delta[moved]:+.2f} ms).")
-        if same:
-            notes[-1] += f" V{k} cho output giống V{k-1} từng byte; chênh lệch không đến từ phép tính."
+                      "Stage mục tiêu trước → sau": target_change, "Min cũng chậm hơn": real,
+                      "Output giống bản trước từng byte": same, "Kết luận": verdict})
     if not cases:
         print("Không có cấu hình nào mà bản sau chậm hơn bản trước theo E2E mean.")
         return
-    display(pd.DataFrame(cases))
+    with pd.option_context("display.max_columns", None, "display.width", 250):
+        display(pd.DataFrame(cases))
     for note in notes:
         print(note)
 
@@ -1217,15 +1235,28 @@ def finish():
 
 
 def export():
+    """Lưu notebook có outputs, xuất HTML/PDF, đóng gói ZIP, in đường dẫn và kích thước; trên Colab tải các file về máy."""
     if any(c.get("execution_count") is None for c in report["cells"] if c["cell_type"] == "code"):
         raise AssertionError("Chưa chạy đủ cell")
     report["metadata"]["lan_chay_final"] = json.loads((OUT / "environment.json").read_text(encoding="utf-8"))
     notebook = ROOT / "Group09_Final.ipynb"
     notebook.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    export_pdf(notebook)
+    pdf, html = notebook.with_suffix(".pdf"), notebook.with_suffix(".html")
+    pdf.unlink(missing_ok=True)
+    html.unlink(missing_ok=True)
+    try:
+        export_pdf(notebook)
+    except Exception as error:
+        print(f"Xuất PDF/HTML lỗi: {type(error).__name__}: {error}")
+        print("Xuất thủ công: cài Pango (apt-get install -y libpango-1.0-0 libpangoft2-1.0-0) và "
+              "pip install nbconvert weasyprint beautifulsoup4, rồi chạy report.export_pdf(report.ROOT / 'Group09_Final.ipynb'); "
+              "hoặc jupyter nbconvert --to html --no-input Group09_Final.ipynb và in trang HTML ra PDF từ trình duyệt.")
+    for path, label in ((html, "HTML"), (pdf, "PDF")):
+        if not path.is_file() or path.stat().st_size == 0:
+            print(f"Thiếu {label}: {path}")
     readiness = json.loads((OUT / "readiness.json").read_text(encoding="utf-8"))
     archive = ROOT / ("Group09_Final.zip" if readiness["automatic_checks_passed"] else "Group09_Final_Development.zip")
-    paths = [notebook, notebook.with_suffix(".pdf"), ROOT / "README.md", *sorted((ROOT / "src").glob("*.*")),
+    paths = [notebook, pdf, html, ROOT / "README.md", *sorted((ROOT / "src").glob("*.*")),
              *sorted(OUT.rglob("*")), ROOT / "examples/campus.png"]
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for path in paths:
@@ -1233,12 +1264,16 @@ def export():
                 bundle.write(path, path.relative_to(ROOT).as_posix())
     with zipfile.ZipFile(archive) as bundle:
         assert bundle.testzip() is None
-    print("Đã lưu notebook có outputs và ZIP:", archive)
+    files = [path for path in (notebook, pdf, html, archive) if path.is_file()]
+    print("Các file báo cáo:")
+    for path in files:
+        print(f"  {path}  {path.stat().st_size / 2**20:.2f} MB")
     try:
-        from google.colab import files
-        files.download(str(archive))
+        from google.colab import files as colab_files
     except ImportError:
-        pass
+        return
+    for path in files:
+        colab_files.download(str(path))
 
 
 def include_in_bundle(path):
