@@ -110,7 +110,14 @@ output/final/
 
 ## Dataset
 
-Dataset không track trong Git. `prepare_dataset()` đọc `dataset/pairs.csv` từ ZIP người dùng upload, hoặc từ Release (kiểm SHA-256), hoặc từ `dataset/` có sẵn. ZIP chỉ chứa `dataset/`, `README.txt` và `DATASET_SHA256.json`.
+Dataset không track trong Git. `prepare_dataset()` đọc `dataset/pairs.csv` từ ZIP người dùng upload, hoặc từ Release (kiểm SHA-256), hoặc từ `dataset/` có sẵn. `Group09_Dataset.zip` trên Release chứa `dataset/pairs.csv`, `dataset/CROPS.txt` và `dataset/raw/` (ảnh gốc trong `raw/originals/` và cặp A/B đã cắt của 4 cặp).
+
+| `pair_id` | Site | Loại | Nguồn | Ảnh A / B | Phóng LANCZOS (720p / 1080p / 4K) |
+|---|---|---|---|---|---|
+| `school_standard` | School | standard | Nhóm tự chụp: hai ảnh điện thoại ở hai vị trí gần nhau, toà giảng đường | 1920×1080 / 1429×804 | không / có / có |
+| `building_standard` | Building | standard | Nhóm tự chụp: hai lượt quét panorama điện thoại, sân trước toà nhà | 1244×700 / 1296×729 | có / có / có |
+| `river_standard` | River | standard | Nhóm tự chụp: hai lượt quét panorama điện thoại, bờ sông Sài Gòn | 1920×1080 / 1934×1088 | không / không / có |
+| `night_challenging` | Plaza | challenging | Nhóm tự chụp: hai lượt quét panorama điện thoại ban đêm, vùng mặt đường, chồng lấp ≈ 40% | 3840×2160 / 3840×2160 | không / không / không |
 
 | Cột bắt buộc của `pairs.csv` | Ý nghĩa |
 |---|---|
@@ -120,7 +127,7 @@ Dataset không track trong Git. `prepare_dataset()` đọc `dataset/pairs.csv` t
 | `a`, `b` | Đường dẫn ảnh trái/phải, tính từ `dataset/` |
 | `source` | Nguồn ảnh |
 
-Ràng buộc: ít nhất 4 cặp; cặp `standard` thuộc ít nhất 3 `site`; ít nhất một cặp `challenging`. `src/make_crops.py` cắt ảnh gốc trong `dataset/raw/originals/` thành các cặp 16:9 và ghi `dataset/CROPS.txt`. Helper cắt giữa và resize mỗi cặp về 1280×720, 1920×1080 và 3840×2160 trong `dataset/final/<pair_id>/<mức>/{a,b}.ppm`; mức lớn hơn ảnh gốc được phóng và đánh dấu `upscaled`. Notebook in bảng cặp ảnh và bảng `upscaled` từ `pairs.csv`.
+Ràng buộc: ít nhất 4 cặp; cặp `standard` thuộc ít nhất 3 `site`; ít nhất một cặp `challenging`. `src/make_crops.py` cắt ảnh gốc trong `dataset/raw/originals/` thành các cặp 16:9 và ghi `dataset/CROPS.txt`; cặp `night` đã được cắt sẵn 3840×2160 từ hai panorama (A từ IMG_5059 tại x=3500, y=1518; B từ IMG_5063 tại x=2529, y=1468) nên khung là toàn ảnh. Helper cắt giữa và resize mỗi cặp về 1280×720, 1920×1080 và 3840×2160 trong `dataset/final/<pair_id>/<mức>/{a,b}.ppm`; mức lớn hơn ảnh gốc được phóng và đánh dấu `upscaled`. Notebook in bảng cặp ảnh và bảng `upscaled` từ `pairs.csv`.
 
 ## Phiên bản
 

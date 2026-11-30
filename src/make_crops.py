@@ -3,6 +3,8 @@
 Run from anywhere: python src/make_crops.py (reads and writes ../dataset/)
 Boxes are (left, top, width, height) in original pixels. Overlap targets ~40%;
 for the panorama sweeps, B is located with a SIFT homography between the two sweeps.
+A pair with source None is already a 16:9 crop stored in raw/<folder>/: its box is the whole
+image, the script only checks it and does not re-encode it.
 """
 from pathlib import Path
 from PIL import Image
@@ -15,14 +17,18 @@ PAIRS = {
     "school": ("school_near.jpg", (0, 450, 1920, 1080), "school_far.jpg", (666, 391, 1429, 804)),
     "building": ("building_sweep1.jpg", (100, 38, 1244, 700), "building_sweep2.jpg", (816, 52, 1296, 729)),
     "river": ("river_sweep1.jpg", (1500, 62, 1920, 1080), "river_sweep2.jpg", (2581, 121, 1934, 1088)),
-    "facade": ("facade_left.jpg", (0, 241, 2568, 1444), "facade_right.jpg", (0, 241, 2568, 1444)),
+    # Night: A was cut from IMG_5059 at (x=3500, y=1518), B from IMG_5063 at (x=2529, y=1468), each 3840x2160,
+    # two phone-panorama sweeps at night (~40% overlap). The panoramas are not shipped: the 16:9 crops in raw/night/
+    # are the inputs, so the box is the whole image (no further crop).
+    "night": (None, (0, 0, 3840, 2160), None, (0, 0, 3840, 2160)),
 }
 
 NOTES = {
     "school": "two normal photos from two nearby positions (B is farther away): real perspective + slight parallax",
     "building": "crops from two separate phone-panorama sweeps of the same forecourt",
     "river": "crops from two separate phone-panorama sweeps of the same river bank",
-    "facade": "two normal photos, camera rotated in place; repetitive facade (challenging)",
+    "night": "crops of the road surface from two separate phone-panorama sweeps at night (challenging); "
+             "A = IMG_5059 crop (left=3500, top=1518), B = IMG_5063 crop (left=2529, top=1468), both 3840x2160",
 }
 
 
@@ -33,6 +39,11 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         for side, src, (x, y, w, h) in (("a", src_a, box_a), ("b", src_b, box_b)):
             assert abs(w / h - 16 / 9) < 0.01, (folder, side)
+            if src is None:  # already cropped: the box must be the whole stored image
+                with Image.open(out / f"{side}.jpg") as im:
+                    assert (x, y, w, h) == (0, 0, im.width, im.height), (folder, side, im.size)
+                lines.append(f"{folder}/{side}.jpg = stored crop, whole image (left=0, top=0, width={w}, height={h})")
+                continue
             with Image.open(RAW / "originals" / src) as im:
                 assert x + w <= im.width and y + h <= im.height, (folder, side, im.size)
                 im.convert("RGB").crop((x, y, x + w, y + h)).save(out / f"{side}.jpg", quality=95, subsampling=0)

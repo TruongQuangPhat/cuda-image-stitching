@@ -68,7 +68,7 @@ def threshold(width):
 DATASET_ZIP = "Group09_Dataset.zip"
 # Dataset của nhóm trên GitHub Release `final`; đổi dataset thì thay URL và SHA-256 này.
 DATASET_URL = "https://github.com/TruongQuangPhat/cuda-image-stitching/releases/download/final/Group09_Dataset.zip"
-DATASET_HASH = "c098b12606ea70d18e441d90cbf16046c16cbb61f9d5e53ad8defb207954fdb8"
+DATASET_HASH = "67a8c15462727cc7f18e190d541fdba1c7c704534ae9bd5266c4427a52e65cc5"
 SESSION = str(uuid.uuid4())
 NSYS = os.environ.get("STITCH_NSYS", "nsys")
 SOURCE_REF = None
