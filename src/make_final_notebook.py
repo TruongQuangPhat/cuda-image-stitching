@@ -49,11 +49,11 @@ Pipeline ghép hai ảnh RGB có vùng chồng lấp thành một panorama, vi�
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 
-**Chạy notebook.** Colab, runtime GPU, **Runtime → Run all**. Cell dưới clone source tại `SOURCE_REF`, cài thư viện và build bằng nvcc. Cell dữ liệu ở mục 2 tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; ZIP cùng tên upload vào **Files** được ưu tiên. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
+**Chạy notebook.** Colab, runtime GPU, **Runtime → Run all**. Cell dưới clone mã nguồn tại tag `v-final` (`SOURCE_REF`), in commit đang chạy, cài thư viện và build bằng nvcc. Cell dữ liệu ở mục 2 tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; ZIP cùng tên upload vào **Files** được ưu tiên. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
 """)
-code("setup", """# @title Thiết lập: clone source đã ghim, cài thư viện, build
+code("setup", """# @title Thiết lập: clone source tại tag ghim, cài thư viện, build
 SOURCE_REPO = "https://github.com/TruongQuangPhat/cuda-image-stitching"
-SOURCE_REF = "feature/v6"  # commit hoặc tag của bản nộp
+SOURCE_REF = "v-final"  # tag của bản nộp
 import subprocess
 import sys
 from pathlib import Path
@@ -62,12 +62,14 @@ root = Path.cwd().resolve()
 if not (root / "src/final_setup.py").is_file():
     root = Path("/content/cuda-image-stitching")
     if not (root / ".git").is_dir():
-        subprocess.run(["git", "clone", "--filter=blob:none", "--no-checkout", SOURCE_REPO, str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "fetch", "--tags", "origin"], check=True)
-    remote = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"origin/{SOURCE_REF}"],
-                            capture_output=True, text=True)
-    target = f"origin/{SOURCE_REF}" if remote.returncode == 0 else SOURCE_REF
-    subprocess.run(["git", "-C", str(root), "checkout", "--force", "--detach", target], check=True)
+        subprocess.run(["git", "clone", "--depth", "1", "--branch", SOURCE_REF, SOURCE_REPO, str(root)], check=True)
+    else:
+        # Runtime đã có repo: lấy lại tag với --force để theo đúng vị trí tag hiện tại trên remote.
+        subprocess.run(["git", "-C", str(root), "fetch", "--depth", "1", "--force", "origin",
+                        f"refs/tags/{SOURCE_REF}:refs/tags/{SOURCE_REF}"], check=True)
+        subprocess.run(["git", "-C", str(root), "checkout", "--force", "--detach", f"refs/tags/{SOURCE_REF}"], check=True)
+commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+print("Source:", SOURCE_REF, "@", commit or "(không phải git checkout)")
 sys.path.insert(0, str(root / "src"))
 for name in ("final_setup", "final_support"):
     sys.modules.pop(name, None)  # Run all on a reused runtime loads the code just checked out

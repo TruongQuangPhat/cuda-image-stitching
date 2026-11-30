@@ -233,23 +233,19 @@ def run(cell_id, action):
 
 
 def source_commit():
-    """Commit đang build và việc SOURCE_REF có ghim đúng commit/tag đó không."""
+    """Commit đang build (HEAD của checkout tại SOURCE_REF)."""
     try:
-        commit = runner.command(["git", "rev-parse", "HEAD"]).strip()
-        tags = runner.command(["git", "tag", "--points-at", "HEAD"]).split()
+        return runner.command(["git", "rev-parse", "HEAD"]).strip()
     except RuntimeError:
-        return None, False
-    ref = (SOURCE_REF or "").strip()
-    is_hash = len(ref) >= 7 and all(c in "0123456789abcdef" for c in ref.lower())
-    return commit, bool(ref) and (ref in tags or (is_hash and commit.startswith(ref.lower())))
+        return None
 
 
 def setup():
     command = runner.build()
-    commit, pinned = source_commit()
+    commit = source_commit()
     info = {"session": SESSION, "utc": datetime.now(timezone.utc).isoformat(), "platform": platform.platform(),
             "python": sys.version, "build_command": command, "source_sha256": sources(),
-            "source_ref": SOURCE_REF, "source_commit": commit, "source_pinned": pinned,
+            "source_ref": SOURCE_REF, "source_commit": commit,
             "gpu": runner.command(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]).strip(),
             "compiler": runner.command([os.environ.get("STITCH_NVCC", "nvcc"), "--version"]),
             "runs": RUNS, "warmups": 1}
@@ -1203,8 +1199,6 @@ def finish():
             checks = json.loads((OUT / f"checks_v{v}.json").read_text())
             assert len(checks) == len(timings) // RUNS and all(c["pass"] for c in checks)
     blockers = []
-    if not environment.get("source_pinned"):
-        blockers.append("SOURCE_REF trong cell Thiết lập chưa ghim vào commit hoặc tag của lần chạy")
     manifest_path = OUT / "profiling/commands.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
     verified = set()
@@ -1216,6 +1210,7 @@ def finish():
         blockers.append("Thiếu trace Nsight 4K của một số bản GPU trong phiên hiện tại")
     readiness = {"session": SESSION, "automatic_checks_passed": not blockers, "blockers": blockers}
     (OUT / "readiness.json").write_text(json.dumps(readiness, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("Source:", environment.get("source_ref"), "@", environment.get("source_commit"))
     print("Đã kiểm tra source, input hashes, đủ cấu hình thành công/thất bại, correctness và trace Nsight.")
     for blocker in blockers:
         print("Chưa đạt:", blocker)

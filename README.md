@@ -77,7 +77,7 @@ python src/check_final.py        # primitive, V0–V7 so với V0 trên ảnh t�
 python src/check_final.py --cpu-only
 ```
 
-Notebook: mở [Group09_Final.ipynb](Group09_Final.ipynb) trên Colab, chọn runtime GPU, **Runtime → Run all**. Cell Thiết lập clone repo tại `SOURCE_REF` (commit hoặc tag ghim ở đầu cell) và build. Cell dữ liệu tải `Group09_Dataset.zip` từ [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256 (`DATASET_URL`/`DATASET_HASH` ở đầu `src/final_support.py`); `Group09_Dataset.zip` upload vào **Files** được ưu tiên hơn bản trên Release. `probe/probe_v1_v6.ipynb` là notebook kiểm tra nhanh V0–V7 trên một cặp ảnh khi đổi dataset hoặc source.
+Notebook: mở [Group09_Final.ipynb trên Colab](https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/v-final/Group09_Final.ipynb), chọn runtime GPU, **Runtime → Run all**. Notebook clone mã nguồn tại tag `v-final` (`SOURCE_REF` ở đầu cell Thiết lập), in commit đang chạy và build. Cell dữ liệu tải `Group09_Dataset.zip` từ [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256 (`DATASET_URL`/`DATASET_HASH` ở đầu `src/final_support.py`); `Group09_Dataset.zip` upload vào **Files** được ưu tiên hơn bản trên Release. `probe/probe_v1_v6.ipynb` là notebook kiểm tra nhanh V0–V7 trên một cặp ảnh khi đổi dataset hoặc source.
 
 `python src/make_final_notebook.py` sinh lại khung `Group09_Final.ipynb` (không có outputs).
 

@@ -1,6 +1,6 @@
 """Notebook bootstrap: dependencies, working directory and the final_support module.
 
-The setup cell of Group09_Final.ipynb clones the pinned source first, then calls start().
+The setup cell of Group09_Final.ipynb clones the source at the v-final tag first, then calls start().
 """
 import importlib
 import importlib.util
