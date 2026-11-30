@@ -1,56 +1,43 @@
 \section{Kết luận}
 
-\begin{frame}{Bài học}
-  \begin{itemize}
-    \item \textbf{Đo trước, tối ưu sau.} V3 đúng kỹ thuật nhưng P5 nhỏ nên E2E gần như không đổi; V4, V5 nhắm hai kernel lớn nhất trong Nsight nên E2E giảm rõ.
-    \item \textbf{FP64 là cái bẫy trên GPU phổ thông.} Đổi sang FP32 hoặc số nguyên chính xác mang lại nhiều hơn mọi thay đổi cách ánh xạ thread.
-    \item \textbf{Kiểm tra chặt với V0} (hash, keypoint, matches, H, MAE) cho phép tối ưu mạnh tay mà vẫn chứng minh được tính đúng.
-  \end{itemize}
-  \vspace{2mm}
-  \begin{center}
-    \Large V0 $\to$ V5 ở 4K: \good{\BestSpeedupFourK$\times$}
-  \end{center}
-\end{frame}
-
-\begin{frame}{Hạn chế và hướng tiếp theo}
+\begin{frame}{Bài học và hạn chế}
   \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
-      \textbf{Hạn chế}
+    \begin{column}{0.5\textwidth}
+      \textbf{Bài học}
       \begin{itemize}\small
-        \item Toà nhà, bờ sông: panorama điện thoại đã chiếu trụ nên A--B gần tịnh tiến.
-        \item Giảng đường chụp ở hai vị trí: parallax, bóng đôi nhẹ ở 4K.
-        \item Ảnh gốc nhỏ hơn 4K nên mức 4K là ảnh phóng.
-        \item Sau V5, phần lớn E2E nằm ngoài kernel.
-        \item Feather không xử lý được bóng ma do vật chuyển động.
+        \item \textbf{Đo trước rồi mới tối ưu.} V3 đúng kỹ thuật nhưng nhắm vào bước chỉ chiếm \OptThreeFrac\% thời gian.
+        \item \textbf{Số thực kép là cái bẫy} trên GPU phổ thông.
+        \item \textbf{So sánh chặt với V0} giúp tối ưu mạnh tay mà vẫn đúng.
       \end{itemize}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \textbf{Hướng tiếp theo}
+      \textbf{Hạn chế và hướng tiếp theo}
       \begin{itemize}\small
-        \item Tái sử dụng workspace, caching allocator cho Thrust, pinned memory.
-        \item CUDA streams: xử lý hai ảnh song song ở P1--P3.
-        \item Shared-memory tiling cho blur/FAST; DLT theo warp.
-        \item Multi-band blending, bù phơi sáng, chiếu trụ.
+        \item Ảnh từ panorama điện thoại gần như chỉ dịch ngang.
+        \item Ảnh 4K là ảnh phóng.
+        \item Sau V5 thời gian chủ yếu ở cấp phát, chép bộ nhớ: dùng lại bộ nhớ, xử lý hai ảnh song song.
       \end{itemize}
     \end{column}
   \end{columns}
+  \vspace{4mm}
+  \begin{center}
+    \Large V0 $\to$ V5 ở 4K: \good{nhanh hơn \BestSpeedupFourK~lần}
+  \end{center}
 \end{frame}
 
-\begin{frame}{Tài liệu tham khảo và công cụ AI}
+\begin{frame}{Tham khảo}
   \footnotesize
   \begin{itemize}
-    \item Rublee et al., \emph{ORB: An efficient alternative to SIFT}, ICCV 2011.
-    \item Rosten \& Drummond, \emph{Machine learning for high-speed corner detection}, ECCV 2006.
-    \item Lowe, \emph{Distinctive image features from scale-invariant keypoints}, IJCV 2004.
+    \item Rublee et al., \emph{ORB}, ICCV 2011; Rosten \& Drummond, \emph{FAST}, ECCV 2006; Lowe, IJCV 2004.
     \item Hartley \& Zisserman, \emph{Multiple View Geometry}, 2004; Fischler \& Bolles, \emph{RANSAC}, 1981.
-    \item Szeliski, \emph{Computer Vision: Algorithms and Applications}, 2nd ed., 2022.
-    \item NVIDIA CUDA Programming Guide, CCCL/Thrust, Nsight Systems.
+    \item Szeliski, \emph{Computer Vision: Algorithms and Applications}, 2022; NVIDIA CUDA Guide, Nsight Systems.
   \end{itemize}
-  \vspace{2mm}
-  \textbf{AI:} OpenAI Codex và Anthropic Claude hỗ trợ đọc đề, viết/sửa code C++/CUDA, cắt ảnh, kiểm thử, notebook và slide. Mọi số liệu và hình ảnh được tạo từ lần chạy code đã nộp.
-\end{frame}
+  \vspace{1mm}
+  \textbf{Công cụ AI:} OpenAI Codex và Anthropic Claude hỗ trợ viết code, kiểm thử, notebook và slide. Mọi số liệu và hình ảnh lấy từ lần chạy code đã nộp.
 
-\begin{frame}[standout]
-  Cảm ơn thầy cô và các bạn!\\[4mm]
-  \normalsize Hỏi \& đáp
+  \vspace{8mm}
+  \begin{center}
+    \Large Cảm ơn thầy cô và các bạn!\\[2mm]
+    \normalsize Hỏi \& đáp
+  \end{center}
 \end{frame}

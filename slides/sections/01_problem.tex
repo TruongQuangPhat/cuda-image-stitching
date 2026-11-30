@@ -2,86 +2,65 @@
 
 \begin{frame}{Bài toán}
   \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
+    \begin{column}{0.46\textwidth}
       \begin{itemize}
-        \item Đầu vào: hai ảnh RGB chồng lấp 30--50\%, chụp khi \alert{đứng yên, xoay máy}.
-        \item Đầu ra: một panorama, ảnh B được biến đổi về hệ toạ độ ảnh A.
-        \item Mục tiêu: \alert{nhanh} (CUDA) nhưng \alert{đúng như bản tuần tự} V0.
+        \item Ghép \alert{hai ảnh chụp chồng lấp} thành một ảnh rộng.
+        \item Viết lại toàn bộ trên \alert{GPU (CUDA)} để chạy nhanh.
+        \item Kết quả phải \alert{giống bản chạy CPU}.
       \end{itemize}
     \end{column}
-    \begin{column}{0.5\textwidth}
+    \begin{column}{0.52\textwidth}
       \includegraphics[width=\linewidth]{pano_river}\\[2pt]
-      {\scriptsize Kết quả V5, cặp \texttt{river\_standard} (1080p)}
+      {\scriptsize Kết quả: bờ sông, ảnh 1080p}
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{Pipeline 6 stage}
+\begin{frame}{Quy trình 6 bước}
   \centering
   \begin{tikzpicture}[node distance=2.5mm, box/.style={draw=mDarkTeal, fill=mDarkTeal!8, rounded corners,
-      minimum width=19mm, minimum height=11mm, align=center, font=\footnotesize}, >={Stealth}]
-    \node[box] (p1) {P1\\Gray + blur};
-    \node[box, right=of p1] (p2) {P2\\FAST + Harris};
-    \node[box, right=of p2] (p3) {P3\\rBRIEF 256b};
-    \node[box, right=of p3, fill=accent!10, draw=accent] (p4) {P4\\Hamming 2-NN};
-    \node[box, right=of p4, fill=accent!10, draw=accent] (p5) {P5\\RANSAC + DLT};
-    \node[box, right=of p5, fill=accent!10, draw=accent] (p6) {P6\\Warp + feather};
+      minimum width=19mm, minimum height=12mm, align=center, font=\footnotesize}, >={Stealth}]
+    \node[box] (p1) {1\\Ảnh xám};
+    \node[box, right=of p1] (p2) {2\\Tìm\\điểm góc};
+    \node[box, right=of p2] (p3) {3\\Mô tả\\điểm};
+    \node[box, right=of p3, fill=accent!10, draw=accent] (p4) {4\\Ghép cặp\\điểm};
+    \node[box, right=of p4, fill=accent!10, draw=accent] (p5) {5\\Tìm phép\\biến đổi};
+    \node[box, right=of p5, fill=accent!10, draw=accent] (p6) {6\\Biến đổi\\+ trộn ảnh};
     \foreach \a/\b in {p1/p2,p2/p3,p3/p4,p4/p5,p5/p6} \draw[->] (\a) -- (\b);
     \draw[decorate, decoration={brace, mirror, amplitude=4pt}] ([yshift=-2mm]p1.south west) -- ([yshift=-2mm]p3.south east)
-      node[midway, below=5pt, font=\small] {chạy riêng từng ảnh};
+      node[midway, below=5pt, font=\small] {làm riêng từng ảnh};
     \draw[decorate, decoration={brace, mirror, amplitude=4pt}] ([yshift=-2mm]p4.south west) -- ([yshift=-2mm]p6.south east)
-      node[midway, below=5pt, font=\small] {cần dữ liệu cả hai ảnh};
+      node[midway, below=5pt, font=\small] {cần cả hai ảnh};
   \end{tikzpicture}
 
-  \vspace{6mm}
-  \small
-  \begin{tabularx}{\textwidth}{@{}lX@{}}
-    \toprule
-    Tham số chung & Pyramid 8 octave (×1.2), tối đa 2000 keypoint/ảnh, FAST 20, Harris $k{=}0.04$\\
-    & Ratio test 0.8 + kiểm tra tương hỗ; RANSAC 2000 hypothesis, ngưỡng $3\,\text{px}\times W/800$\\
-    \bottomrule
-  \end{tabularx}
+  \vspace{7mm}
+  \begin{itemize}\small
+    \item Mỗi điểm ảnh, mỗi điểm góc được xử lý độc lập: \alert{rất hợp với GPU}.
+    \item Mô tả điểm dạng 256 bit nên so khớp nhanh; RANSAC chịu được cặp ghép sai.
+  \end{itemize}
 \end{frame}
 
-\begin{frame}{Vì sao chọn các phương pháp này?}
-  \small
-  \begin{tabularx}{\textwidth}{@{}lXX@{}}
-    \toprule
-    Stage & Chất lượng & Hiệu quả song song\\
-    \midrule
-    P1 Binomial 5×5 & Giảm nhiễu trước FAST & Stencil, mỗi thread một pixel\\
-    P2 FAST + Harris & Góc ổn định, xếp hạng tốt & Tính theo pixel; chọn top-K bằng sort\\
-    P3 ORB (rBRIEF) & Bất biến xoay & 256 bit, rẻ khi tính và so sánh\\
-    P4 Hamming 2-NN & Ratio test loại khớp mơ hồ & \texttt{\_\_popc}, mỗi thread một descriptor\\
-    P5 RANSAC + DLT & Bền với khớp sai & Các hypothesis độc lập\\
-    P6 Inverse warp & Bilinear + feather, không lỗ & Gather, mỗi thread một pixel output\\
-    \bottomrule
-  \end{tabularx}
-\end{frame}
-
-\begin{frame}{Dữ liệu: 3 site tự chụp + 1 cặp khó}
+\begin{frame}{Dữ liệu: 3 địa điểm tự chụp + 1 cặp khó}
   \begin{columns}[T]
-    \begin{column}{0.52\textwidth}
-      \footnotesize
-      \renewcommand{\arraystretch}{1.0}
-      \begin{tabular}{@{}lll@{}}
+    \begin{column}{0.48\textwidth}
+      \small
+      \begin{tabular}{@{}ll@{}}
         \toprule
-        Cặp & Site & Loại\\
+        Cặp ảnh & Loại\\
         \midrule
-        \texttt{school} & Giảng đường & Chuẩn\\
-        \texttt{building} & Toà nhà & Chuẩn\\
-        \texttt{river} & Bờ sông & Chuẩn\\
-        \texttt{facade} & Giảng đường & \alert{Khó}\\
+        Giảng đường & Chuẩn\\
+        Toà nhà & Chuẩn\\
+        Bờ sông & Chuẩn\\
+        Mặt tiền giảng đường & \alert{Khó}\\
         \bottomrule
       \end{tabular}
-      \vspace{2mm}
-      \begin{itemize}\footnotesize
-        \item Giảng đường: 2 ảnh chụp thường, phối cảnh thật.
-        \item Toà nhà, bờ sông: A, B cắt từ \alert{2 lần quét panorama khác nhau}, overlap $\approx$40\%.
-        \item 3 mức 720p, 1080p, 4K; ảnh gốc nhỏ hơn 4K nên mức lớn được \alert{phóng ảnh}.
+      \vspace{3mm}
+      \begin{itemize}\small
+        \item Mỗi cặp chạy ở 3 cỡ: 720p, 1080p, 4K.
+        \item Ảnh gốc nhỏ hơn 4K nên cỡ 4K là ảnh phóng.
       \end{itemize}
     \end{column}
-    \begin{column}{0.46\textwidth}
+    \begin{column}{0.5\textwidth}
       \centering
       \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_school}\\[3pt]
       \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_building}\\[3pt]
@@ -90,24 +69,19 @@
   \end{columns}
 \end{frame}
 
-\begin{frame}{Kiểm tra tính đúng: mọi version so với V0}
-  \begin{columns}[T]
+\begin{frame}{Kiểm tra tính đúng}
+  \begin{columns}[c]
     \begin{column}{0.55\textwidth}
-      \small
       \begin{itemize}
-        \item Hash ảnh xám và từng octave: \good{bằng nhau}
-        \item Toạ độ, octave keypoint, chỉ số match: \good{bằng nhau}
-        \item Response $\le 10^{-7}$, góc $\le 10^{-5}$ rad, bit descriptor khác $\le 0.1\%$
-        \item Chiếu H: lệch $\le 1$ px; canvas cùng kích thước
-        \item Panorama: MAE RGB $\le 1$ mức
-        \item Synthetic (tịnh tiến, xoay, scale, phối cảnh): sai số so với H chuẩn $< 6$ px
+        \item Mỗi bản GPU được so với bản CPU (V0) trên cùng ảnh.
+        \item So từng bước: điểm góc, cặp ghép, phép biến đổi, ảnh kết quả.
+        \item Ảnh kết quả lệch tối đa \alert{1 mức xám}.
       \end{itemize}
     \end{column}
-    \begin{column}{0.42\textwidth}
-      \begin{block}{Kết quả lần chạy}
+    \begin{column}{0.4\textwidth}
+      \begin{block}{Kết quả}
         \centering
-        \Large \good{\CorrectPass/\CorrectTotal} đối chiếu đạt\\[2pt]
-        \small (synthetic + ảnh thật, V1--V5)
+        \Large \good{\CorrectPass/\CorrectTotal} lần so sánh đạt
       \end{block}
     \end{column}
   \end{columns}
