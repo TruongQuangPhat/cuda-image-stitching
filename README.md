@@ -4,11 +4,11 @@ Nhóm 09 — CSC14120 Lập trình song song — Final Project
 
 Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chạy V0 (CPU tuần tự) và V1–V7 (CUDA); notebook `Group09_Final.ipynb` đo, kiểm chứng và phân tích mọi version trên Colab.
 
-| MSSV | Thành viên |
-|---|---|
-| 23120318 | TRƯƠNG QUANG PHÁT |
-| 23120329 | CHÂU HUỲNH PHÚC |
-| 23120334 | HUỲNH TẤN PHƯỚC |
+| MSSV | Thành viên | Stage | Version | Việc khác |
+|---|---|---|---|---|
+| 23120318 | Trương Quang Phát | P1–P3 | V0/V1 phần P1–P3; V2, V3, V5, V6; V7 chọn và refine model (`selectRefineBlock`) | Cặp `night_challenging`; tích hợp V5–V7 và kiểm tra tính đúng |
+| 23120329 | Châu Huỳnh Phúc | P4–P5 | V0/V1 phần P4–P5; V7 chấm inlier theo warp (`scoreWarps`); kiểm tra V2 và V3 | — |
+| 23120334 | Huỳnh Tấn Phước | P6, tích hợp pipeline | V0/V1 phần P6; V4 | CLI và build, benchmark, notebook, slide |
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 
@@ -77,7 +77,7 @@ python src/check_final.py        # primitive, V0–V7 so với V0 trên ảnh t�
 python src/check_final.py --cpu-only
 ```
 
-Notebook: mở [Group09_Final.ipynb trên Colab](https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/v-final/Group09_Final.ipynb), chọn runtime GPU, **Runtime → Run all**. Notebook clone mã nguồn tại tag `v-final` (`SOURCE_REF` ở đầu cell Thiết lập), in commit đang chạy và build. Cell dữ liệu tải `Group09_Dataset.zip` từ [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256 (`DATASET_URL`/`DATASET_HASH` ở đầu `src/final_support.py`); `Group09_Dataset.zip` upload vào **Files** được ưu tiên hơn bản trên Release. `probe/probe_v1_v6.ipynb` là notebook kiểm tra nhanh V0–V7 trên một cặp ảnh khi đổi dataset hoặc source.
+Notebook: mở [Group09_Final.ipynb trên Colab](https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/v-final/Group09_Final.ipynb), chọn runtime GPU, **Runtime → Run all**. Notebook clone mã nguồn tại tag `v-final` (`SOURCE_REF` ở đầu cell Thiết lập), in commit đang chạy và build. Cell dữ liệu tải `Group09_Dataset.zip` từ [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256 (`DATASET_URL`/`DATASET_HASH` ở đầu `src/final_support.py`); `Group09_Dataset.zip` upload vào **Files** được ưu tiên hơn bản trên Release.
 
 `python src/make_final_notebook.py` sinh lại khung `Group09_Final.ipynb` (không có outputs).
 
@@ -112,22 +112,24 @@ output/final/
 
 Dataset không track trong Git. `prepare_dataset()` đọc `dataset/pairs.csv` từ ZIP người dùng upload, hoặc từ Release (kiểm SHA-256), hoặc từ `dataset/` có sẵn. `Group09_Dataset.zip` trên Release chứa `dataset/pairs.csv`, `dataset/CROPS.txt` và `dataset/raw/` (ảnh gốc trong `raw/originals/` và cặp A/B đã cắt của 4 cặp).
 
-| `pair_id` | Site | Loại | Nguồn | Ảnh A / B | Phóng LANCZOS (720p / 1080p / 4K) |
-|---|---|---|---|---|---|
-| `school_standard` | School | standard | Nhóm tự chụp: hai ảnh điện thoại ở hai vị trí gần nhau, toà giảng đường | 1920×1080 / 1429×804 | không / có / có |
-| `building_standard` | Building | standard | Nhóm tự chụp: hai lượt quét panorama điện thoại, sân trước toà nhà | 1244×700 / 1296×729 | có / có / có |
-| `river_standard` | River | standard | Nhóm tự chụp: hai lượt quét panorama điện thoại, bờ sông Sài Gòn | 1920×1080 / 1934×1088 | không / không / có |
-| `night_challenging` | Plaza | challenging | Nhóm tự chụp: hai lượt quét panorama điện thoại ban đêm, vùng mặt đường, chồng lấp ≈ 40% | 3840×2160 / 3840×2160 | không / không / không |
+| `pair_id` | Loại | Địa điểm | Ảnh A / B | Phóng LANCZOS (720p / 1080p / 4K) |
+|---|---|---|---|---|
+| `school_standard` | standard | Tòa F, Trường ĐH Khoa học Tự nhiên – ĐHQG-HCM, cơ sở 2 | 1920×1080 / 1429×804 | không / có / có |
+| `building_standard` | standard | VNG Campus | 1244×700 / 1296×729 | có / có / có |
+| `river_standard` | standard | Cầu Phú Mỹ nhìn từ VNG Campus | 1920×1080 / 1934×1088 | không / không / có |
+| `night_challenging` | challenging | Ký túc xá ĐHQG-HCM khu B | 3840×2160 / 3840×2160 | không / không / không |
+
+Nhóm tự chụp cả bốn cặp. A và B lấy từ hai lần quét panorama khác nhau; riêng `school_standard` là hai ảnh chụp riêng. Ảnh panorama đã được điện thoại chiếu lên mặt trụ, vì vậy quan hệ A–B của các cặp panorama gần một phép tịnh tiến.
 
 | Cột bắt buộc của `pairs.csv` | Ý nghĩa |
 |---|---|
 | `pair_id` | Duy nhất; chữ, số, `_`, `-` |
-| `site` | Địa điểm chụp |
+| `site` | Nhãn nhóm cảnh, dùng cho ràng buộc số site |
 | `pair_type` | `standard` hoặc `challenging` |
 | `a`, `b` | Đường dẫn ảnh trái/phải, tính từ `dataset/` |
 | `source` | Nguồn ảnh |
 
-Ràng buộc: ít nhất 4 cặp; cặp `standard` thuộc ít nhất 3 `site`; ít nhất một cặp `challenging`. `src/make_crops.py` cắt ảnh gốc trong `dataset/raw/originals/` thành các cặp 16:9 và ghi `dataset/CROPS.txt`; cặp `night` đã được cắt sẵn 3840×2160 từ hai panorama (A từ IMG_5059 tại x=3500, y=1518; B từ IMG_5063 tại x=2529, y=1468) nên khung là toàn ảnh. Helper cắt giữa và resize mỗi cặp về 1280×720, 1920×1080 và 3840×2160 trong `dataset/final/<pair_id>/<mức>/{a,b}.ppm`; mức lớn hơn ảnh gốc được phóng và đánh dấu `upscaled`. Notebook in bảng cặp ảnh và bảng `upscaled` từ `pairs.csv`.
+Ràng buộc: ít nhất 4 cặp; cặp `standard` thuộc ít nhất 3 `site`; ít nhất một cặp `challenging`. `src/make_crops.py` cắt ảnh gốc trong `dataset/raw/originals/` thành các cặp 16:9 và ghi `dataset/CROPS.txt`; cặp `night` đã được cắt sẵn 3840×2160 và dùng toàn ảnh làm khung. Helper cắt giữa và resize mỗi cặp về 1280×720, 1920×1080 và 3840×2160 trong `dataset/final/<pair_id>/<mức>/{a,b}.ppm`; mức lớn hơn ảnh gốc được phóng và đánh dấu `upscaled`. Notebook in bảng cặp ảnh và bảng `upscaled` từ `pairs.csv`.
 
 ## Phiên bản
 
@@ -149,7 +151,6 @@ Mọi tham số thuật toán nằm trong `src/params.h` và dùng chung cho V0�
 ```text
 Group09_Final.ipynb                 # Báo cáo Final (sinh bằng src/make_final_notebook.py)
 Group09_Midterm.ipynb               # Báo cáo Midterm
-probe/probe_v1_v6.ipynb             # Kiểm tra nhanh V0–V7 trên Colab
 slides/                             # Slide Beamer
 examples/campus.png                 # Ảnh thử của Midterm
 src/

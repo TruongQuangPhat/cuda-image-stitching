@@ -5,7 +5,9 @@
 #include "matching.h"
 #include <array>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace stitching {
 inline std::uint64_t hashBytes(const std::uint8_t* bytes, std::size_t count) {
@@ -35,6 +37,14 @@ struct PipelineResult {
     std::vector<matching::Match> match_list;
     std::uint64_t grayscale_hash_a = 0, grayscale_hash_b = 0;
     std::vector<std::uint64_t> pyramid_hashes_a, pyramid_hashes_b;
+};
+// Thrown when a run stops before the panorama. `partial` carries what the run computed up to that point
+// (counts, the rejected model, keypoints and matches) so the CLI can write failure metrics and trace.
+// Built only on the error path; successful runs never construct it.
+struct StitchFailure : std::runtime_error {
+    PipelineResult partial;
+    StitchFailure(const std::string& reason, PipelineResult result)
+        : std::runtime_error(reason), partial(std::move(result)) {}
 };
 std::string canvasError(const geometry::Canvas&);
 PipelineResult sequential(const warping::RgbImage&, const warping::RgbImage&,

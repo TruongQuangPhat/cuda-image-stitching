@@ -5,7 +5,7 @@ by a code cell at run time.
 """
 import json
 from pathlib import Path
-from final_support import VERSIONS
+from final_support import TARGETS, VERSIONS
 
 cells = []
 
@@ -23,10 +23,6 @@ def run_cell(cell_id, title, call):
     code(cell_id, f'# @title {title}\nreport.run("{cell_id}", lambda: {call})')
 
 
-FILL = "<!-- ĐIỀN: đóng góp -->"
-contribution = "\n".join(f"| {member} | " + " | ".join([FILL] * 9) + " |" for member in
-                         ("23120318 — TRƯƠNG QUANG PHÁT", "23120329 — CHÂU HUỲNH PHÚC", "23120334 — HUỲNH TẤN PHƯỚC"))
-
 md(f"""
 # Ghép ảnh panorama trên GPU
 **Nhóm 09 — CSC14120 Lập trình song song — Báo cáo cuối kỳ**
@@ -37,15 +33,15 @@ Pipeline ghép hai ảnh RGB có vùng chồng lấp thành một panorama, vi�
 
 | MSSV | Họ tên |
 |---|---|
-| 23120318 | TRƯƠNG QUANG PHÁT |
-| 23120329 | CHÂU HUỲNH PHÚC |
-| 23120334 | HUỲNH TẤN PHƯỚC |
+| 23120318 | Trương Quang Phát |
+| 23120329 | Châu Huỳnh Phúc |
+| 23120334 | Huỳnh Tấn Phước |
 
-Đóng góp theo stage và theo version:
-
-| Thành viên | Stage (P1–P6) | V0 | V1 | V2 | V3 | V4 | V5 | V6 | V7 |
-|---|---|---|---|---|---|---|---|---|---|
-{contribution}
+| Thành viên | Stage | Version | Việc khác |
+|---|---|---|---|
+| 23120318 — Trương Quang Phát | P1 Tiền xử lý, P2 Keypoint, P3 Descriptor | V0/V1 phần P1–P3; V2 gom corner trước sort; V3 Harris tổng số nguyên; V5 workspace bền và output pinned; V6 descriptor một warp mỗi keypoint; V7 chọn và refine model song song (`selectRefineBlock`) | Chụp cặp `night_challenging`; tích hợp V5–V7 và kiểm tra tính đúng |
+| 23120329 — Châu Huỳnh Phúc | P4 Matching, P5 RANSAC/homography | V0/V1 phần P4–P5; V7 chấm inlier theo warp (`scoreWarps`); kiểm tra V2 và V3 | — |
+| 23120334 — Huỳnh Tấn Phước | P6 Warp+blend, tích hợp pipeline | V0/V1 phần P6; V4 render FP32 | CLI và build, benchmark, notebook, slide |
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 
@@ -92,7 +88,16 @@ md("""
 | P5 | Normalized DLT, RANSAC và refinement | H B→A, inliers |
 | P6 | Canvas, inverse bilinear warp, feather | Panorama RGB |
 
-**Dữ liệu.** Mỗi cặp gồm hai ảnh chụp cùng cảnh bằng điện thoại, có vùng chồng lấp; cặp `standard` là cảnh thông thường, cặp `challenging` thử giới hạn của phương pháp. `src/make_crops.py` cắt mỗi ảnh gốc thành khung 16:9 và ghi toạ độ cắt vào `dataset/CROPS.txt`. Helper cắt giữa và đưa mỗi cặp về ba mức 1280×720, 1920×1080 và 3840×2160 từ cùng khung; mức lớn hơn ảnh gốc được phóng bằng LANCZOS. Cell dưới in bảng cặp ảnh từ `dataset/pairs.csv` (loại, nguồn, kích thước ảnh gốc) và bảng mức nào phải phóng.
+**Dữ liệu.** Nhóm tự chụp bốn cặp ảnh; cặp `standard` là cảnh thông thường, cặp `challenging` thử giới hạn của phương pháp.
+
+| Cặp | Địa điểm |
+|---|---|
+| `school_standard` | Tòa F, Trường ĐH Khoa học Tự nhiên – ĐHQG-HCM, cơ sở 2 |
+| `building_standard` | VNG Campus |
+| `river_standard` | Cầu Phú Mỹ nhìn từ VNG Campus |
+| `night_challenging` | Ký túc xá ĐHQG-HCM khu B |
+
+A và B của mỗi cặp lấy từ hai lần quét panorama khác nhau; riêng `school_standard` là hai ảnh chụp riêng. Mỗi ảnh được cắt khung 16:9 (`src/make_crops.py`, toạ độ trong `dataset/CROPS.txt`) rồi resize LANCZOS về 1280×720, 1920×1080 và 3840×2160 từ cùng khung. Ảnh panorama đã được điện thoại chiếu lên mặt trụ; quan hệ A–B của các cặp panorama vì vậy gần một phép tịnh tiến. Ảnh gốc của `night_challenging` có kích thước 3840×2160 và không phải phóng ở mức nào. Cell dưới in kích thước ảnh gốc từ `dataset/pairs.csv` và bảng mức phải phóng.
 """)
 run_cell("dataset", "Chuẩn bị dữ liệu", "report.prepare_dataset()")
 
@@ -119,7 +124,16 @@ md("""
 | RANSAC | 2.000 hypotheses, seed 0xC5C14120; ngưỡng 3 px × input_width/800 |
 | Canvas | Tối đa min(64 Mi pixel, 8 × diện tích ảnh đầu vào lớn hơn) |
 
-Mọi tham số thuật toán nằm trong `src/params.h`; V0 (`orb.cpp`, `matching.cpp`, `pipeline.cpp`) và V1–V7 (`cuda_stitching.cu`) đọc cùng các hằng này. DLT chia thành ba bước dùng chung CPU/GPU (chuẩn hoá, cộng AᵀA, giải Jacobi) trong `geometry.h`. So với Midterm, V0 Final thêm blur, sampling RANSAC theo hypothesis và feather giải tích thay distance-map chamfer; V0 vì vậy được đo lại và dùng làm mẫu số speedup.
+Mọi tham số thuật toán nằm trong `src/params.h`; V0 (`orb.cpp`, `matching.cpp`, `pipeline.cpp`) và V1–V7 (`cuda_stitching.cu`) đọc cùng các hằng này. DLT chia thành ba bước dùng chung CPU/GPU (chuẩn hoá, cộng AᵀA, giải Jacobi) trong `geometry.h`.
+
+| Khác biệt so với giữa kỳ | Lý do |
+|---|---|
+| Thêm binomial blur 5×5 ở P1 | Stage 1 của đề là tiền xử lý; blur giảm nhiễu trước FAST và BRIEF |
+| Kiểm tra tương hỗ ở P4 | Loại match mơ hồ: chỉ giữ cặp mà A và B chọn nhau là láng giềng gần nhất |
+| Seed RANSAC theo từng hypothesis | Mỗi hypothesis lấy mẫu độc lập, chạy song song được, và CPU/GPU dùng cùng mẫu |
+| Feather giải tích thay distance-map chamfer và seam | Trọng số tính trực tiếp từ toạ độ, song song theo pixel; đổi lại không bù sáng giữa hai ảnh |
+
+V0 Final vì vậy được đo lại và là mẫu số của mọi speedup.
 
 ### Cách đo
 
@@ -156,7 +170,7 @@ run_cell("correctness", "Kiểm tra hình học và CPU–GPU", "report.correctn
 md("""
 ## 4. V0 — Tuần tự
 
-`src/pipeline.cpp::sequential()` chạy sáu stage trên một luồng CPU bằng các module C++ của nhóm (`orb.cpp`, `matching.cpp`) và các primitive trong `geometry.h`. Hai ảnh được xử lý lần lượt. P2 gồm xây tháp ảnh; P3 gồm blur cho descriptor; P5 kiểm tra canvas khi nhận refinement; P6 warp và trộn. Các cell dưới in mã chính, thời gian từng stage ở mọi độ phân giải, stage chi phối và panorama V0.
+`src/pipeline.cpp::sequential()` chạy sáu stage trên một luồng CPU bằng các module C++ của nhóm (`orb.cpp`, `matching.cpp`) và các primitive trong `geometry.h`. Hai ảnh được xử lý lần lượt. P2 gồm xây tháp ảnh; P3 gồm blur cho descriptor; P5 kiểm tra canvas khi nhận refinement; P6 warp và trộn. Cell số đo mở bằng stage chi phối ở từng mức, sau đó là bảng thời gian và panorama V0.
 """)
 run_cell("impl_v0", "Mã chính V0", "report.implementation(0)")
 run_cell("v0", "Đo V0", "report.measure(0)")
@@ -185,47 +199,47 @@ run_cell("speedup_v1", "Speedup V1 so V0", "report.speedup(1)")
 md("""
 ## 6. Các phiên bản tối ưu
 
-Mỗi mục có năm phần: **(a) Bottleneck** — thời gian từng stage và trace Nsight của bản trước, kèm câu xếp hạng do code sinh và cảnh báo khi thứ hạng khác giả định; **(b) Ý tưởng**; **(c) Cài đặt** — đoạn code chính; **(d) Kết quả** — đo, kiểm chứng với V0 và profile bản này; **(e) Phân tích** — speedup stage mục tiêu, speedup E2E so V0 và so bản trước ở mọi độ phân giải, đối chiếu Amdahl.
+Mỗi mục có năm phần theo cùng khuôn: **(a) Bottleneck** — thứ hạng của thành phần mục tiêu trong số đo và trace Nsight của bản trước; **(b) Ý tưởng**; **(c) Cài đặt** — đoạn code chính; **(d) Kết quả** — đo, kiểm chứng với V0 và profile bản này; **(e) Phân tích** — speedup của stage mục tiêu và của E2E so bản trước và so V0 ở mọi mức, đối chiếu Amdahl.
 """)
 
 SECTIONS = {
     2: ("""
-**(a) Bottleneck.** V1 sort toàn bộ chỉ số pixel của mỗi octave bằng Thrust merge sort, kể cả pixel không qua FAST/NMS. Cell dưới in thời gian từng stage của V1, top kernel Nsight của V1 (mọi kernel sort gộp thành một nhóm) và thứ hạng của nhóm sort.
+**(a) Bottleneck.** V1 sort toàn bộ chỉ số pixel của mỗi octave bằng Thrust merge sort, kể cả pixel không qua FAST/NMS.
 """, """
 **(b) Ý tưởng.** Chỉ sort các pixel còn là corner sau FAST và NMS. Số corner nhỏ hơn số pixel nhiều lần; khối lượng sort giảm tương ứng và thứ tự kết quả giữ nguyên.
 """, """
 **(c) Cài đặt.** `compactCorners()` gom chỉ số pixel có response hợp lệ bằng atomic counter, rồi chỉ sort đoạn đó. Comparator hoà theo chỉ số pixel, vì vậy thứ tự atomic không đổi kết quả. Một scalar count về host để chọn độ dài sort; lọc và xếp hạng keypoint vẫn trên GPU.
 """),
     3: ("""
-**(a) Bottleneck.** `harrisNms` cộng 49 số hạng FP64 cho mỗi corner sau NMS. GPU phổ thông chạy FP64 chậm hơn FP32 nhiều lần, và corner phân tán làm hầu hết warp có lane chạy vòng FP64 trong khi các lane khác chờ. Cell dưới in thời gian của V2, top kernel Nsight của V2 và thứ hạng của `harrisNms`.
+**(a) Bottleneck.** `harrisNms` cộng 49 số hạng FP64 cho mỗi corner sau NMS. GPU phổ thông chạy FP64 chậm hơn FP32 nhiều lần, và corner phân tán làm hầu hết warp có lane chạy vòng FP64 trong khi các lane khác chờ.
 """, """
 **(b) Ý tưởng.** Gradient là hiệu hai byte và trọng số binomial là số nguyên; Σw·g² nằm gọn trong `int32` và được tính chính xác. Cộng bằng số nguyên rồi chia một lần cho hằng số chuẩn hoá cho đúng giá trị mà V0 tính bằng FP64.
 """, """
 **(c) Cài đặt.** Nhánh `integer_sums` của `harrisNms()` cộng `sxx`, `syy`, `sxy` bằng `int` rồi chia cho 4096·510² và tính response như V0. Response sau khi ép `float` trùng V0; keypoint, descriptor và matches không đổi.
 """),
     4: ("""
-**(a) Bottleneck.** `render` tính phép chiếu, bilinear và feather bằng FP64 ở mọi pixel canvas; P6 tăng theo diện tích canvas. Cell dưới in thời gian của V3, top kernel Nsight của V3 và thứ hạng của `render`.
+**(a) Bottleneck.** `render` tính phép chiếu, bilinear và feather bằng FP64 ở mọi pixel canvas; P6 tăng theo diện tích canvas.
 """, """
 **(b) Ý tưởng.** Toạ độ canvas và trọng số feather không cần độ chính xác FP64: sai số FP32 nhỏ hơn nhiều so với một mức xám. Render bằng FP32 giữ nguyên thuật toán và chỉ đổi kiểu số.
 """, """
 **(c) Cài đặt.** `renderFp32()` và `sampleF()` giữ inverse warp, bilinear, làm tròn màu và feather theo khoảng cách tới biên, tính bằng `float`. Vài pixel ở ngưỡng làm tròn lệch một mức; MAE so với V0 kiểm điều này.
 """),
     5: ("""
-**(a) Bottleneck.** Khi các kernel lớn đã nhỏ, đường cấp phát và output phía host nổi lên: mỗi lần gọi `cudaPipeline()` tạo từng buffer bằng một `cudaMalloc` riêng, cấp phát và khởi tạo 0 một vector panorama mới phía host, rồi chép panorama về vùng nhớ pageable đó. Cell dưới in bảng tách E2E của V4 (stage, H2D, D2H, `device_alloc_ms`, `host_output_ms`, phần còn lại), top kernel và `cuda_api_sum` của V4 (số lần gọi `cudaMalloc`/`cudaFree` mỗi lượt), và thứ hạng của tổng `device_alloc + host_output + d2h` so với từng kernel, H2D và từng stage.
+**(a) Bottleneck.** Khi các kernel lớn đã nhỏ, đường cấp phát và output phía host nổi lên: mỗi lần gọi `cudaPipeline()` tạo từng buffer bằng một `cudaMalloc` riêng, cấp phát và khởi tạo 0 một vector panorama mới phía host, rồi chép panorama về vùng nhớ pageable đó.
 """, """
 **(b) Ý tưởng.** Cấp phát một lần, tái dùng ở mọi lần gọi sau: workspace bền giữ arena thiết bị, vùng tạm Thrust, buffer panorama trên thiết bị và buffer output phía host bằng bộ nhớ pinned. Các lượt sau không gọi `cudaMalloc`, `cudaMallocHost` hay `cudaFree`, không khởi tạo lại vector output, và D2H chép thẳng vào bộ nhớ pinned. Kernel và phép tính giữ nguyên; output giống V4 từng byte.
 """, """
 **(c) Cài đặt.** `Workspace` được tạo ở lần gọi đầu (warm-up). `arena()` giữ một `Arena`: vùng tạm Thrust ở đầu, các buffer kích thước biết trước được chia lại bằng bump pointer ở mỗi lần gọi; ba lệnh sort nhận `thrust::cuda::par(allocator)`. `panorama()` và `host()` giữ buffer thiết bị và buffer `cudaMallocHost` theo dung lượng lớn nhất đã gặp. Kích thước bằng hoặc nhỏ hơn thì dùng lại; lớn hơn thì cấp phát lại một lần và metrics ghi số lần cấp phát. E2E kết thúc khi panorama nằm trong buffer pinned, cùng mốc với V1–V4; bản sao sang `PipelineResult` để ghi file nằm sau mốc E2E, như việc ghi đĩa. `releaseCudaWorkspace()` giải phóng workspace sau mọi lượt đo, khi CUDA context còn sống. Ảnh đầu vào vẫn H2D từ bộ nhớ pageable như V4.
 """),
     6: ("""
-**(a) Bottleneck.** `describe` dùng một thread cho mỗi keypoint: thread đó cộng moment trên patch tròn bán kính 15 rồi làm 256 phép so sánh BRIEF, mỗi phép bốn `lroundf` và hai lần đọc ảnh. Số keypoint bị chặn bởi quota; P3 không giảm theo độ phân giải và GPU chỉ có vài nghìn thread cho kernel này. Cell dưới in thời gian của V5, top kernel Nsight của V5 ở 720p và 4K, và thứ hạng của `describe`.
+**(a) Bottleneck.** `describe` dùng một thread cho mỗi keypoint: thread đó cộng moment trên patch tròn bán kính 15 rồi làm 256 phép so sánh BRIEF, mỗi phép bốn `lroundf` và hai lần đọc ảnh. Số keypoint bị chặn bởi quota; P3 không giảm theo độ phân giải và GPU chỉ có vài nghìn thread cho kernel này.
 """, """
 **(b) Ý tưởng.** Một warp cho mỗi keypoint: 32 lane chia nhau các cột của patch khi tính moment và chia nhau 256 phép so sánh; số thread tăng 32 lần, mỗi thread làm ít việc hơn 32 lần. Moment là số nguyên, tổng theo warp chính xác; góc và từng bit giống V5.
 """, """
 **(c) Cài đặt.** Trong `describeWarp()`, lane l xử lý cột dx = l − 15 của mọi hàng trong patch và cộng moment bằng `long long`; `__shfl_down_sync` gộp hai moment, lane 0 tính `atan2f` rồi phát góc cho cả warp bằng `__shfl_sync`. Với từ w = 0..7, lane l tính phép so sánh thứ 32·w + l theo đúng công thức xoay của `describe`, và `__ballot_sync` gom 32 kết quả thành từ w: bit l của từ w là phép thứ 32·w + l như bản tuần tự. Lane 0 ghi góc và descriptor. Blur làm mượt cho descriptor (thuộc P3) giữ nguyên.
 """),
     7: ("""
-**(a) Bottleneck.** Trong P5, `selectModel<<<1,1>>>` dùng một thread để duyệt mọi hypothesis, gom inliers, cộng AᵀA trên các inlier, giải Jacobi 9×9 bằng FP64 và chấm lại model đã refine; phần còn lại của GPU đứng yên. Kernel này không phụ thuộc độ phân giải và nổi lên ở ảnh nhỏ. Cell dưới in thời gian của V6, top kernel Nsight của V6 ở 720p và 4K, và thứ hạng của `selectModel` trong mọi kernel và trong P5.
+**(a) Bottleneck.** Trong P5, `selectModel<<<1,1>>>` dùng một thread để duyệt mọi hypothesis, gom inliers, cộng AᵀA trên các inlier, giải Jacobi 9×9 bằng FP64 và chấm lại model đã refine; phần còn lại của GPU đứng yên. Kernel này không phụ thuộc độ phân giải và nổi lên ở ảnh nhỏ.
 """, """
 **(b) Ý tưởng.** P5 chạy hợp tác theo warp và block: một warp chấm inlier cho mỗi hypothesis, một block chọn model tốt nhất và refine. Mọi tổng dùng reduction theo thứ tự cố định; kết quả tất định giữa các lần chạy.
 """, """
@@ -237,25 +251,27 @@ ANALYSIS = {
     5: "Tác động của workspace bền", 6: "Tác động của descriptor theo warp", 7: "Tác động của P5 hợp tác",
 }
 for k, (bottleneck, idea, install) in SECTIONS.items():
-    md(f"### 6.{k - 1}. {VERSIONS[k]}\n" + bottleneck)
+    md(f"### 6.{k - 1}. {VERSIONS[k]}\n" + bottleneck.rstrip()
+       + f" Cell dưới xếp hạng {TARGETS[k]['what']} theo số đo và trace Nsight của V{k - 1}.")
     run_cell(f"bottleneck_v{k}", f"(a) Bottleneck: số đo và Nsight của V{k - 1}", f"report.bottleneck({k})")
     md(idea)
     md(install)
     run_cell(f"impl_v{k}", f"(c) Mã chính V{k}", f"report.implementation({k})")
-    md(f"**(d) Kết quả.** Cell dưới đo V{k} trên mọi cặp và mức, so từng output với V0"
-       + (f" và với V{k - 1} từng byte" if k in (5, 6) else "") + f", rồi chạy Nsight cho V{k}."
-       + (" Bảng có cả E2E các lượt đo và `cold_e2e_ms` của warm-up." if k == 5 else ""))
+    md(f"**(d) Kết quả.** Cell dưới đo V{k} trên mọi cặp và mức, kiểm chứng với V0"
+       + (f" và với V{k - 1} từng byte" if k in (5, 6) else "") + f" và profile V{k} bằng Nsight.")
     run_cell(f"v{k}", f"(d) Đo, kiểm chứng và profile V{k}", f"report.measure({k})")
-    md(f"**(e) Phân tích.** Câu kết luận dưới đây sinh từ số đo: speedup của stage mục tiêu, speedup E2E so V{k - 1} và so V0 ở mọi độ phân giải, và mức tăng tối đa theo Amdahl từ tỷ trọng đã đo.")
+    md(f"**(e) Phân tích.** Cell dưới so stage mục tiêu và E2E của V{k} với V{k - 1} và V0 ở mọi mức và đối chiếu Amdahl."
+       + (" Phân tích tách lợi ích ở lượt warm và chi phí ở lần gọi đầu." if k == 5 else "")
+       + (" Phân tích đặt speedup của P5 cạnh số match ở từng mức." if k == 7 else ""))
     run_cell(f"analysis_v{k}", f"(e) {ANALYSIS[k]}", f"report.optimization_analysis({k})")
     if k == 5:
-        md("Cell dưới so V4 với V5 theo E2E các lượt đo và E2E warm-up ở từng mức, tách phần tiết kiệm đến từ `host_output_ms`, `d2h_ms` và `device_alloc_ms`, và in số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt theo Nsight. Trace Nsight gồm warm-up; lần cấp phát duy nhất của V5 nằm ở đó.")
+        md("Cell dưới tách phần tiết kiệm của V5 theo `host_output_ms`, `d2h_ms` và `device_alloc_ms`, kèm số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt theo Nsight. Trace Nsight gồm warm-up, nơi V5 cấp phát workspace.")
         run_cell("allocation_v5", "(e) Workspace bền: lượt đo, warm-up và phần tiết kiệm", "report.allocation_analysis()")
 
 md("""
 ## 7. So sánh cuối cùng
 
-Bảng ghi E2E của mọi version theo từng cặp và mức, speedup so V0 và so bản trước. Chart tổng hợp dùng các cấu hình thành công ở cả V0–V7 và lấy tỷ số của thời gian trung bình; ô thiếu là cấu hình thất bại. Breakdown của bản có E2E thấp nhất tách stage, transfer và các phần ngoài kernel. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
+Cell dưới mở bằng bản nhanh nhất ở từng mức. Chart tổng hợp dùng các cấu hình thành công ở cả V0–V7 và lấy tỷ số của thời gian trung bình. Breakdown của bản có E2E thấp nhất tách stage, transfer và các phần ngoài kernel. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
 """)
 run_cell("results", "Bảng speedup, charts và breakdown", "report.results()")
 md("""
@@ -270,29 +286,49 @@ Gallery hiển thị ảnh A, ảnh B (1080p), panorama V0 và panorama của b�
 """)
 run_cell("gallery", "Các cặp ảnh và panorama", "report.gallery()")
 md("""
-**Failure case.** Cell dưới in keypoints, matches, inliers, reprojection và độ phân tán không gian của inliers (bounding box và số ô có inlier trong lưới 4×4 trên ảnh A) cho mọi cặp và mức. Inlier dồn vào một vùng nhỏ cho H khớp tốt các điểm đó nhưng sai hình học ở phần còn lại của ảnh.
+### Failure case: `night_challenging`
+
+Cell dưới so bốn cặp ở ba mức theo ảnh đầu vào và theo từng bước của V0: độ sáng, tỷ lệ pixel có gradient mạnh, keypoints so với quota, matches, inliers và lý do thất bại; bảng thứ hai đo phân tán inlier trên ảnh A. Cell kế tiếp hiển thị hai ảnh đầu vào của cặp ban đêm kèm keypoints V0.
 """)
-run_cell("failure", "Thống kê inlier và độ phân tán", "report.inlier_spread()")
+run_cell("failure", "So sánh bốn cặp và phân tán inlier", "report.failure_analysis()")
+run_cell("failure_images", "Ảnh đầu vào của cặp ban đêm và keypoints V0", "report.failure_images()")
 md("""
-<!-- ĐIỀN: phân tích failure case theo ảnh thật và bảng phân tán inlier -->
+**(a) Hiện tượng.** `night_challenging` thất bại ở V0–V7 và ở cả ba mức với cùng một lý do: bước kiểm tra hình học sau RANSAC từ chối homography vì đường chân trời chiếu của H cắt ảnh B, tức H suy biến và không cho canvas hợp lệ. Các bản GPU dừng ở cùng bước với cùng lý do như V0; dòng kết luận của cell trên so lý do và counts của từng bản với V0.
+
+**(b) Nguyên nhân 1 — thiếu sáng, ít texture.** Mặt đường ban đêm tối và gần như không có pixel gradient mạnh. FAST với ngưỡng 20 cần một cung 9 pixel liên tiếp sáng hơn hoặc tối hơn tâm quá 20 mức xám; độ tương phản cục bộ của ảnh tối hiếm khi đạt mức này. Số keypoint của cặp ban đêm vì vậy thấp hơn hẳn quota 2.000 ở mọi mức (bảng trên), và các keypoint còn lại nằm ở đèn và vật thể nền, gần như không có trên mặt đường (hình trên).
+
+**(c) Nguyên nhân 2 — hoa văn lặp.** Vạch kẻ đường là các đoạn cạnh trơn lặp lại cùng hình dạng: FAST không cho góc trên cạnh trơn, và các đoạn vạch giống nhau không phân biệt được bằng descriptor. Ở vùng nền, dãy đèn giống nhau cho nhiều ứng viên có khoảng cách Hamming xấp xỉ nhau. Ratio test và kiểm tra tương hỗ loại phần lớn các match mơ hồ này; số match vì vậy thấp hơn số keypoint nhiều lần (bảng trên), và vài match còn lại chứa match sai, như điểm trên chiếc xe máy chỉ có trong ảnh B.
+
+**(d) Nguyên nhân 3 — hai phép chiếu trụ khác nhau.** A và B cắt từ hai lần quét panorama; mỗi lần quét được điện thoại chiếu lên mặt trụ theo hướng quét riêng. Vạch vàng vì vậy cong theo hai hướng khác nhau trên A và B, và không tồn tại một homography khớp toàn ảnh. RANSAC chọn H từ vài match còn lại; H đó khớp đủ số inlier tối thiểu trên chính các match ấy nhưng suy biến khi áp lên toàn ảnh B. Bảng phân tán cho thấy inlier của H bị từ chối chỉ phủ một phần nhỏ của ảnh A.
+
+**(e) Hướng khắc phục.**
+- Đưa vùng có cấu trúc rõ (mép vỉa hè, biển báo, công trình) vào vùng chồng lấp.
+- Ngưỡng FAST thích nghi theo độ tương phản cục bộ, hoặc tăng tương phản bằng CLAHE trước P2 cho ảnh tối.
+- Mô hình chiếu trụ hoặc chiếu cầu thay homography cho ảnh panorama.
+- Kiểm tra số inlier tối thiểu và phân bố inlier trên lưới trước khi warp.
 """)
 
 md("""
 ## 9. Kết luận
 
 **Bài học.**
-1. Thứ tự tối ưu theo profiling: mỗi bản nhắm thành phần đứng đầu trong trace của bản trước; cell xếp hạng ở mỗi mục kiểm lại điều này trên dữ liệu thật.
-2. FP64 trên GPU phổ thông: Harris bằng tổng số nguyên chính xác và render FP32 giảm thời gian kernel mà không đổi kết quả.
-3. Kernel có số thread cố định (`describe`, `selectModel<<<1,1>>>`) không tăng theo độ phân giải và nổi lên ở ảnh nhỏ khi các kernel theo pixel đã nhanh; chia việc theo warp/block xử lý chúng mà không đổi kết quả.
-4. Cấp phát và output: khi kernel đã nhanh, việc cấp phát và khởi tạo output phía host trong mỗi lần gọi chiếm phần lớn E2E; workspace bền với buffer pinned loại phần này khỏi mọi lần gọi sau lần đầu.
-
-Số liệu cho các bài học:
+- Profiling quyết định thứ tự tối ưu: mỗi bản nhắm thành phần đứng đầu trong số đo của bản trước.
+- FP64 đắt trên GPU phổ thông: Harris bằng tổng số nguyên và render FP32 giảm thời gian kernel mà giữ kết quả.
+- Kernel có số thread cố định (`describe`, `selectModel<<<1,1>>>`) không tăng theo độ phân giải và nổi lên ở ảnh nhỏ; chia việc theo warp/block xử lý chúng mà không đổi kết quả.
+- Khi kernel đã nhanh, cấp phát và output phía host chiếm phần lớn E2E; workspace bền loại phần này khỏi các lần gọi sau lần đầu.
 """)
-run_cell("lessons", "Số liệu kết luận", "report.lessons()")
+run_cell("lessons", "Số liệu cho bài học", "report.lessons()")
 md("""
-**Hạn chế.** Homography chỉ đúng khi cảnh gần phẳng hoặc máy xoay quanh tâm quang học; parallax từ dịch chuyển máy hoặc vật ở nhiều độ sâu gây bóng đôi. Feather không xử lý vật chuyển động giữa hai lần chụp. Mức nào lớn hơn ảnh gốc là ảnh phóng (bảng ở mục 2) và không thêm chi tiết.
+**Hạn chế.**
+- Homography chỉ đúng khi cảnh gần phẳng hoặc máy xoay quanh tâm quang học; parallax gây bóng đôi.
+- Ảnh panorama của điện thoại đã chiếu trụ; hai lần quét chiếu khác nhau làm homography không khớp toàn ảnh (mục 8).
+- Feather không bù sáng và không xử lý vật chuyển động giữa hai lần chụp.
+- Mức lớn hơn ảnh gốc là ảnh phóng (mục 2) và không thêm chi tiết.
 
-**Hướng tiếp theo.** Cell dưới lấy số đo của bản có E2E thấp nhất ở 4K. Nhóm sẽ thêm pinned staging cho ảnh đầu vào để giảm H2D, shared-memory tiling cho blur (kernel có mặt ở P1, P2 và P3), và hai CUDA stream để P1–P3 của hai ảnh chạy chồng lên nhau.
+**Hướng tiếp theo.** Cell dưới lấy số đo của bản có E2E thấp nhất ở 4K cho từng hướng.
+- Pinned staging cho ảnh đầu vào: giảm H2D.
+- Shared-memory tiling cho blur, kernel có mặt ở P1, P2 và P3.
+- Hai CUDA stream, mỗi ảnh một stream: P1–P3 của hai ảnh chạy chồng lên nhau.
 """)
 run_cell("next_steps", "Số liệu cho hướng tiếp theo", "report.next_steps()")
 md("""

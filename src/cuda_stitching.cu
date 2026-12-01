@@ -813,7 +813,22 @@ PipelineResult cudaPipeline(const warping::RgbImage& a, const warping::RgbImage&
         } else selectModel<<<1,1>>>(models.p,points.p,status.p,inliers.p,config.threshold,a.width,a.height,b.width,b.height);
     });
     out.d2h_ms = control_ms+timer.measure([&] { check(cudaMemcpyAsync(&host,status.p,sizeof(host),cudaMemcpyDeviceToHost)); });
-    if (!host.canvas.valid()) throw std::runtime_error("GPU: "+canvasError(host.canvas));
+    if (!host.canvas.valid()) {
+        // Error path only: counts, the model P5 kept, keypoints and matches for the failure metrics/trace.
+        PipelineResult partial;
+        partial.keypoints_a = host.na; partial.keypoints_b = host.nb; partial.matches = host.nm;
+        partial.inliers = host.nm < 4 ? -1 : host.model.count;
+        if (host.nm >= 4) {
+            std::copy(host.model.h.v,host.model.h.v+9,partial.H.begin());
+            partial.ransac_iteration = host.model.iteration;
+            if (host.model.count > 0) partial.reprojection_px = host.model.error/host.model.count;
+        }
+        readFeatures(da,host.na,partial.features_a); readFeatures(db,host.nb,partial.features_b);
+        std::vector<Match> list(host.nm);
+        check(cudaMemcpy(list.data(),compact.p,list.size()*sizeof(Match),cudaMemcpyDeviceToHost));
+        for (const auto& m : list) partial.match_list.push_back({static_cast<std::size_t>(m.a),static_cast<std::size_t>(m.b),m.distance,m.second});
+        throw StitchFailure("GPU: "+canvasError(host.canvas),std::move(partial));
+    }
     const int pixels = host.canvas.width*host.canvas.height;
     const auto panorama_bytes = static_cast<std::size_t>(pixels)*3;
     // Canvas size is only known after P5 copies Status back, so the panorama is not part of the arena plan.

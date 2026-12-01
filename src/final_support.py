@@ -22,6 +22,24 @@ import pandas as pd
 from PIL import Image, ImageOps
 from IPython import get_ipython
 from IPython.display import HTML, display
+from IPython.display import Image as PngImage
+
+# Bảng màu pastel dùng chung cho mọi biểu đồ của báo cáo.
+VERSION_COLORS = {0: "#B0B7C3", 1: "#87CEEB", 2: "#A8D5BA", 3: "#F7C59F",
+                  4: "#C3B1E1", 5: "#F4A7B9", 6: "#9AD1D4", 7: "#FFD8A8"}
+# Breakdown: P1–P6 dải xanh/xanh lá nhạt sáng dần theo stage; transfer cam/đào nhạt; phần ngoài kernel xám nhạt.
+PART_COLORS = {"p1_ms": "#6BAED6", "p2_ms": "#82BFDC", "p3_ms": "#8FCFCB", "p4_ms": "#A3DBBE",
+               "p5_ms": "#BDE5B5", "p6_ms": "#D6F0C8", "h2d_ms": "#F9B58A", "d2h_ms": "#FCD5B5",
+               "device_alloc_ms": "#C4C8CE", "host_output_ms": "#D5D8DD", "overhead_other_ms": "#E6E8EB"}
+PART_LABELS = {"p1_ms": "P1 Tiền xử lý", "p2_ms": "P2 Keypoint", "p3_ms": "P3 Descriptor", "p4_ms": "P4 Matching",
+               "p5_ms": "P5 RANSAC", "p6_ms": "P6 Warp+blend", "h2d_ms": "H2D", "d2h_ms": "D2H",
+               "device_alloc_ms": "Cấp phát GPU", "host_output_ms": "Output phía host", "overhead_other_ms": "Overhead khác"}
+BAR_STYLE = {"edgecolor": "white", "linewidth": 0.6}
+MIN_PART_MS = 0.01  # thành phần breakdown nhỏ hơn ngưỡng này ở mọi mức không vẽ
+# Mục 8: |∇| theo sai phân trung tâm trên ảnh xám 0–255; tăng sáng chỉ để hiển thị ảnh đêm.
+GRADIENT_THRESHOLD = 10
+DISPLAY_GAIN = 4.0
+KEYPOINT_QUOTA = 2000
 from IPython.utils.capture import capture_output
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -313,9 +331,9 @@ def prepare_dataset():
                 image = ImageOps.exif_transpose(original).convert("RGB")
             images.append(image)
             hashes.append(digest(path))
-        sources_info.append({"pair_id": pair.pair_id, "site": pair.site, "pair_type": pair.pair_type,
+        sources_info.append({"pair_id": pair.pair_id, "pair_type": pair.pair_type,
                              "ảnh A": f"{pair.a} ({images[0].width}×{images[0].height})",
-                             "ảnh B": f"{pair.b} ({images[1].width}×{images[1].height})", "source": pair.source})
+                             "ảnh B": f"{pair.b} ({images[1].width}×{images[1].height})"})
         for resolution, size in SIZES.items():
             destination = folder / "final" / pair.pair_id / resolution
             destination.mkdir(parents=True, exist_ok=True)
@@ -340,7 +358,7 @@ def prepare_dataset():
     display(pd.DataFrame(sources_info))
     levels = pd.DataFrame(records).pivot(index="pair_id", columns="resolution", values="upscaled").reindex(columns=list(SIZES))
     levels.columns = [LABELS[c] for c in levels.columns]
-    print("Mức nào phải phóng LANCZOS vì ảnh gốc nhỏ hơn (upscaled=True):")
+    print("Mức phải phóng LANCZOS vì ảnh gốc nhỏ hơn (upscaled=True):")
     display(levels.loc[[p.pair_id for p in pairs.itertuples()]])
 
 
@@ -509,10 +527,32 @@ def correctness():
                 row["pass"] = not failed_criteria(row)
             rows.append({"case": Path(folder).name, **row})
     pd.DataFrame(rows).to_csv(OUT / "correctness.csv", index=False)
-    with pd.option_context("display.max_columns", None, "display.width", 250):
-        display(pd.DataFrame(rows).rename(columns={"descriptor_bit_difference_fraction": "bit_diff", "projection_max_px": "H_max_px"}))
     failures = report_failures(rows, "correctness")
     assert not failures, f"Correctness chưa đạt ({len(failures)} dòng); không dùng speedup để kết luận"
+    table = pd.DataFrame(rows)
+    print(f"V1–V{max(VERSIONS)} đạt mọi tiêu chí trên {table.case.nunique()} case tổng hợp ({len(table)} dòng so sánh).")
+    print(f"Sai số holdout lớn nhất so với H chuẩn là {table.truth_max_px.max():.2f} px; MAE ảnh lớn nhất so V0 là "
+          f"{table.image_mae.max():.2f} mức xám.")
+    with pd.option_context("display.max_columns", None, "display.width", 250):
+        display(table.rename(columns={"descriptor_bit_difference_fraction": "bit_diff", "projection_max_px": "H_max_px"}))
+
+
+def run_metrics(folder):
+    """metrics.json của một lượt chạy (thành công hoặc thất bại), None khi chưa có."""
+    path = Path(folder) / "metrics.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def succeeded(folder):
+    metrics = run_metrics(folder)
+    return bool(metrics and metrics.get("success"))
+
+
+def failure_reason(text):
+    """Dòng `stitch failed: …` của CLI, bỏ tiền tố GPU để so lý do giữa các version."""
+    found = re.findall(r"stitch failed: (.+)", text)
+    reason = found[-1].strip() if found else text.strip().splitlines()[-1]
+    return reason.removeprefix("GPU: ")
 
 
 def measure(version):
@@ -531,7 +571,7 @@ def measure(version):
                                 "timed_workspace_allocations": result.get("timed_workspace_allocations")})
             if version:
                 ref = folder.parent / "v0"
-                if (ref / "metrics.json").exists():
+                if succeeded(ref):
                     check = {"pair_id": row.pair_id, "resolution": row.resolution, **compare(ref, folder, row.width)}
                     if version in IDENTICAL_TO:
                         check.update(identical(folder.parent / f"v{IDENTICAL_TO[version]}", folder))
@@ -540,18 +580,31 @@ def measure(version):
                 else:
                     checks.append({"pair_id": row.pair_id, "resolution": row.resolution, "version": version, "pass": False,
                                    "reason": "V0 failed: cannot verify this successful GPU output"})
-            print(f"{row.pair_id}/{row.resolution}/V{version}: {result['e2e_mean_ms']:.2f} ms; {result['environment']['gpu']}", flush=True)
         except RuntimeError as error:
             failures.append({"pair_id": row.pair_id, "resolution": row.resolution, "version": version, "reason": str(error)[-1500:]})
-            print(f"FAIL {row.pair_id}/{row.resolution}/V{version}: {error}", flush=True)
-            if version and (folder.parent / "v0/metrics.json").exists():
+            if version and succeeded(folder.parent / "v0"):
+                print(f"V{version} thất bại ở {row.pair_id}/{LABELS[row.resolution]}: {error}")
                 raise AssertionError("V0 thành công nhưng GPU thất bại; cần sửa trước khi benchmark") from error
         pd.DataFrame(records).to_csv(OUT / f"timings_v{version}.csv", index=False)
         (OUT / f"failures_v{version}.json").write_text(json.dumps(failures, ensure_ascii=False, indent=2), encoding="utf-8")
         (OUT / f"checks_v{version}.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
     if not records:
         raise RuntimeError(f"Không cấu hình nào của V{version} chạy thành công; xem run.log")
-    summary = with_overhead(pd.DataFrame(records)).groupby(["resolution", "gpu"])[["kernel_ms", *PARTS, "e2e_ms"]].mean()
+    data = with_overhead(pd.DataFrame(records))
+    summary = data.groupby(["resolution", "gpu"])[["kernel_ms", *PARTS, "e2e_ms"]].mean()
+    e2e = data.groupby("resolution").e2e_ms.mean().reindex(SIZES).dropna()
+    successes = data.groupby(["pair_id", "resolution"]).ngroups
+    print(f"V{version} chạy thành công {successes}/{len(inputs)} cấu hình trên {data.gpu.iloc[0]}; E2E trung bình "
+          + ", ".join(f"{value:.2f} ms ở {LABELS[r]}" for r, value in e2e.items()) + ".")
+    if checks:
+        bad = report_failures(checks, f"V{version}")
+        assert not bad, "Có output GPU không nhất quán V0; xem các dòng FAIL ở trên và checks_v*.json"
+        same = f" và giống V{IDENTICAL_TO[version]} từng byte" if version in IDENTICAL_TO else ""
+        print(f"Mọi output thành công của V{version} đạt tiêu chí so V0{same}.")
+    for (pair, reason), group in pd.DataFrame(failures or [], columns=["pair_id", "resolution", "version", "reason"]).assign(
+            reason=lambda d: d.reason.map(failure_reason)).groupby(["pair_id", "reason"], sort=False):
+        print(f"Thất bại ở {pair} (" + ", ".join(LABELS[r] for r in group.resolution) + f"): {reason}.")
+    print("Thời gian trung bình (ms) theo mức, mọi cặp thành công:")
     display(summary)
     if checks:
         with pd.option_context("display.max_columns", None, "display.width", 250):
@@ -561,10 +614,6 @@ def measure(version):
                     "descriptor_bit_difference_fraction": "Bit Δ", "match_indices_equal": "Pair indices =",
                     "match_distances_equal": "Distances =", "projection_max_px": "H Δ px", "canvas_equal": "Canvas =",
                     "image_mae": "MAE", "identical": f"= V{IDENTICAL_TO.get(version, '')} từng byte", "pass": "Pass"}))
-        bad = report_failures(checks, f"V{version}")
-        assert not bad, "Có output GPU không nhất quán V0; xem các dòng FAIL ở trên và checks_v*.json"
-    if failures:
-        display(pd.DataFrame(failures))
     if version:
         profile(version)
 
@@ -787,7 +836,7 @@ def assumption(k, resolution=None):
 def assumption_sentence(k, a):
     prev, resolution = k - 1, a["Dữ liệu"].split()[-1]
     if a["Chi tiết"] == "thiếu trace Nsight":
-        return f"Thiếu trace Nsight của V{prev} ({resolution}); chỉ có bằng chứng timing ở bảng trên."
+        return f"Thiếu trace Nsight của V{prev} ({resolution}); bằng chứng chỉ gồm timing ở bảng dưới."
     if "kernel" in TARGETS[k]:
         if a["Hạng"] is None:
             return f"Ở bản V{prev} ({resolution}), {a['Mục tiêu']} không xuất hiện trong trace kernel."
@@ -798,37 +847,35 @@ def assumption_sentence(k, a):
 
 
 def bottleneck(k):
-    """Bằng chứng trước Vk: timing theo stage của V(k-1), top kernel Nsight của V(k-1), câu kết luận từ dữ liệu."""
+    """Bằng chứng trước Vk: kết luận từ dữ liệu, rồi timing theo stage và top kernel Nsight của V(k-1)."""
     prev, stage = k - 1, TARGET_STAGE[k]
     mean = mean_by_resolution(prev)
-    print(f"(i) V{prev}: thời gian trung bình (ms), mọi cặp và {RUNS} lượt. overhead_ms = E2E − stage − h2d − d2h "
-          "= device_alloc + host_output + overhead_other.")
-    display(mean)
-    print(f"Tỷ trọng trong E2E của V{prev} (%):")
-    display(100 * mean[[*PARTS, "overhead_ms"]].div(mean.e2e_ms, axis=0))
-    print(f"(ii) Nsight V{prev}, cặp chuẩn đầu tiên:")
-    for resolution in PROFILE_SIZES[prev]:
-        table = kernel_summary(prev, resolution)
-        if table is None:
-            print(f"Thiếu trace Nsight V{prev} {LABELS[resolution]}.")
-            continue
-        print(f"Top 5 kernel V{prev} — {LABELS[resolution]}:")
-        display(table.head(5))
-        if k == 5:
-            api = api_summary(prev, resolution)
-            if api is not None:
-                print(f"cuda_api_sum V{prev} — {LABELS[resolution]} (top 8):")
-                display(api.head(8))
-    print("(iii) Kết luận từ dữ liệu:")
-    shares = ", ".join(f"{100 * mean.loc[r, stage] / mean.loc[r, 'e2e_ms']:.1f}% ở {LABELS[r]}" for r in SIZES if r in mean.dropna().index)
-    print(f"Stage {stage} chiếm {shares} trong E2E của V{prev}.")
     primary = ASSUME_SIZE[k]
     for resolution in (primary, *[r for r in PROFILE_SIZES[prev] if r != primary]):
         a = assumption(k, resolution)
         print(assumption_sentence(k, a))
         if resolution == primary and a["Đúng giả định"] is False:
             print(f"CẢNH BÁO: ở V{prev} ({LABELS[resolution]}) thành phần lớn nhất là {a['Lớn nhất']}, không phải "
-                  f"{a['Mục tiêu']}. V{k} nhắm một thành phần không đứng đầu trong dữ liệu này.")
+                  f"{a['Mục tiêu']}.")
+    shares = ", ".join(f"{100 * mean.loc[r, stage] / mean.loc[r, 'e2e_ms']:.1f}% ở {LABELS[r]}" for r in SIZES if r in mean.dropna(subset=["e2e_ms"]).index)
+    print(f"{stage} chiếm {shares} E2E của V{prev}.")
+    print(f"Bảng 1 — thời gian trung bình của V{prev} (ms), mọi cặp, {RUNS} lượt; "
+          "overhead_ms = E2E − stage − h2d − d2h = device_alloc + host_output + overhead_other.")
+    display(mean)
+    print(f"Bảng 2 — tỷ trọng trong E2E của V{prev} (%).")
+    display(100 * mean[[*PARTS, "overhead_ms"]].div(mean.e2e_ms, axis=0))
+    for resolution in PROFILE_SIZES[prev]:
+        table = kernel_summary(prev, resolution)
+        if table is None:
+            print(f"Thiếu trace Nsight V{prev} {LABELS[resolution]}.")
+            continue
+        print(f"Top 5 kernel Nsight của V{prev}, cặp chuẩn đầu tiên, {LABELS[resolution]}.")
+        display(table.head(5))
+        if k == 5:
+            api = api_summary(prev, resolution)
+            if api is not None:
+                print(f"Top 8 lời gọi CUDA API của V{prev}, {LABELS[resolution]}.")
+                display(api.head(8))
 
 
 CODE = {0: [("pipeline.cpp", "PipelineResult sequential(")],
@@ -865,16 +912,16 @@ def ratio(a, b):
 
 
 def stage_summary(version=0):
-    """Thời gian từng stage theo độ phân giải, stage chi phối và panorama của cặp chuẩn đầu tiên ở 1080p."""
+    """Stage chi phối, thời gian từng stage theo độ phân giải và panorama của cặp chuẩn đầu tiên ở 1080p."""
     mean = mean_by_resolution(version)
-    display(mean[[*STAGES, "e2e_ms"]])
     for resolution in SIZES:
         if resolution not in mean.dropna(subset=["e2e_ms"]).index:
             continue
         row = mean.loc[resolution]
         top = row[STAGES].idxmax()
-        print(f"V{version} ở {LABELS[resolution]}: E2E {row.e2e_ms:.2f} ms; stage chi phối là {top} với {row[top]:.2f} ms "
+        print(f"V{version} ở {LABELS[resolution]}: E2E {row.e2e_ms:.2f} ms; {top} chi phối với {row[top]:.2f} ms "
               f"({100 * row[top] / row.e2e_ms:.1f}% E2E).")
+    display(mean[[*STAGES, "e2e_ms"]])
     from notebook_support import show_images
     inputs = pd.read_csv(OUT / "inputs.csv")
     first = inputs[(inputs.pair_type == "standard") & (inputs.resolution == "medium")]
@@ -893,22 +940,43 @@ def speedup(version):
                           "Speedup so V0": base.e2e_ms / current.e2e_ms,
                           f"Speedup so V{version - 1}": previous.e2e_ms / current.e2e_ms})
     table.index = [LABELS[r] for r in table.index]
-    display(table)
     stages = (base[STAGES] / current[STAGES]).rename(columns=lambda c: f"{c} ×")
     stages.index = [LABELS[r] for r in stages.index]
-    print(f"Speedup từng stage của V{version} so V0:")
-    display(stages)
     for label, row in table.dropna().iterrows():
         print(f"{label}: V{version} chạy E2E {row[f'E2E V{version}']:.2f} ms, nhanh hơn V0 ×{row['Speedup so V0']:.1f}.")
+    slowest = stages.min()
+    print(f"Stage tăng tốc ít nhất là {slowest.idxmin()[:-2]} (×{slowest.min():.1f}); stage tăng tốc nhiều nhất là "
+          f"{stages.max().idxmax()[:-2]} (×{stages.max().max():.1f}).")
+    display(table)
+    print(f"Speedup từng stage của V{version} so V0.")
+    display(stages)
+
+
+def mean_matches():
+    """Số match trung bình của V0 trên các cặp thành công, theo mức."""
+    inputs = pd.read_csv(OUT / "inputs.csv")
+    counts = {}
+    for row in inputs.itertuples():
+        metrics = run_metrics(OUT / row.pair_id / row.resolution / "v0")
+        if metrics and metrics.get("success"):
+            counts.setdefault(row.resolution, []).append(metrics["matches"])
+    return {r: float(np.mean(counts[r])) for r in SIZES if r in counts}
+
+
+def by_level(values, digits=1, unit="×"):
+    """{'small': 1.23, …} → '×1.2 ở 720p, ×1.5 ở 1080p, …'."""
+    def text(value):
+        return f"×{value:.{digits}f}" if unit == "×" else f"{value:.{digits}f}{unit}"
+    return ", ".join(f"{text(v)} ở {LABELS[r]}" for r, v in values.items())
 
 
 def optimization_analysis(k):
-    """Speedup stage mục tiêu, E2E so bản trước và so V0, đối chiếu Amdahl bằng tỷ trọng đã đo."""
+    """Kết luận, bảng Amdahl, rồi một khuôn câu cho mỗi mức: stage mục tiêu, tỷ trọng, Amdahl, E2E đo được."""
     prev, stage = k - 1, TARGET_STAGE[k]
-    frames = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby(["pair_id", "resolution"])[[*PARTS, "overhead_ms", "alloc_path_ms", "e2e_ms"]].mean()
+    frames = {v: with_overhead(pd.read_csv(OUT / f"timings_v{v}.csv")).groupby(["pair_id", "resolution"])[[*PARTS, "overhead_ms", "alloc_path_ms", "e2e_ms", "cold_e2e_ms"]].mean()
               for v in (0, prev, k)}
     common = frames[0].index.intersection(frames[prev].index).intersection(frames[k].index)
-    rows, notes = [], []
+    rows, notes, stage_speed, e2e_speed = [], [], {}, {}
     for resolution in SIZES:
         keys = [key for key in common if key[1] == resolution]
         if not keys:
@@ -918,30 +986,122 @@ def optimization_analysis(k):
         predicted = 1 / ((1 - f) + f / s) if s and not math.isnan(s) else math.nan
         limit = 1 / (1 - f) if f < 1 else math.inf
         measured, versus0 = ratio(before.e2e_ms, after.e2e_ms), ratio(base.e2e_ms, after.e2e_ms)
+        stage_speed[resolution], e2e_speed[resolution] = s, measured
         rows.append({"Mức": LABELS[resolution], f"{stage} V{prev}": before[stage], f"{stage} V{k}": after[stage],
                      "Speedup stage": s, f"Tỷ trọng V{prev} (%)": 100 * f, "Amdahl tối đa": limit,
                      "Amdahl dự đoán": predicted, f"E2E V{prev}": before.e2e_ms, f"E2E V{k}": after.e2e_ms,
                      f"Speedup so V{prev}": measured, "Speedup so V0": versus0})
         others = (after - before)[[p for p in PARTS if p != stage and p not in COMPOSITE.get(stage, [])]]
         moved = others.abs().idxmax()
-        verb = "giảm" if after[stage] < before[stage] else "tăng"
-        sentence = (f"{LABELS[resolution]}: {stage} {verb} từ {before[stage]:.2f} ms còn {after[stage]:.2f} ms (×{s:.2f}). "
-                    f"Ở V{prev} stage này chiếm {100 * f:.1f}% E2E; theo Amdahl E2E nhanh hơn tối đa ×{limit:.2f}; "
-                    f"với speedup stage đo được, dự đoán ×{predicted:.2f}. Đo được ×{measured:.2f} so V{prev} và ×{versus0:.2f} so V0.")
+        sentence = (f"{LABELS[resolution]}: {stage} {before[stage]:.2f} → {after[stage]:.2f} ms (×{s:.1f}). "
+                    f"Tỷ trọng ở V{prev} là {100 * f:.1f}% E2E; Amdahl cho tối đa ×{limit:.1f} và dự đoán ×{predicted:.1f}. "
+                    f"E2E đo được ×{measured:.1f} so V{prev} và ×{versus0:.1f} so V0.")
         if measured < 0.95 * predicted:
-            sentence += f" E2E thấp hơn dự đoán; phần ngoài stage mục tiêu đổi nhiều nhất là {moved} ({others[moved]:+.2f} ms)."
+            sentence += f" E2E thấp hơn dự đoán; {moved} đổi nhiều nhất ngoài stage mục tiêu ({others[moved]:+.2f} ms)."
         elif measured > 1.05 * predicted:
-            sentence += f" E2E cao hơn dự đoán vì phần ngoài stage mục tiêu cũng giảm, nhiều nhất là {moved} ({others[moved]:+.2f} ms)."
+            sentence += f" E2E cao hơn dự đoán; {moved} cũng giảm ({others[moved]:+.2f} ms)."
         else:
             sentence += " E2E khớp dự đoán Amdahl trong 5%."
         notes.append(sentence)
+        if k == 5 and not math.isnan(after.cold_e2e_ms):
+            notes.append(f"{LABELS[resolution]}: lượt warm giảm {before.e2e_ms - after.e2e_ms:.2f} ms E2E; lần gọi đầu của V5 "
+                         f"chạy {after.cold_e2e_ms:.2f} ms, chậm hơn lượt warm {after.cold_e2e_ms - after.e2e_ms:.2f} ms "
+                         "vì trả toàn bộ chi phí cấp phát workspace.")
+    print(f"Kết luận: {stage} của V{k} nhanh hơn V{prev} {by_level(stage_speed)}; "
+          f"E2E nhanh hơn V{prev} {by_level(e2e_speed)}.")
+    if k == 5:
+        print("Lợi ích của V5 nằm ở các lần gọi sau lần đầu trong cùng tiến trình; lần gọi đầu vẫn trả chi phí cấp phát.")
+    if k == 7:
+        matches = mean_matches()
+        best, worst = max(stage_speed, key=stage_speed.get), min(stage_speed, key=stage_speed.get)
+        print(f"Số match trung bình của V0 trên các cặp thành công: {by_level(matches, 0, '')}.")
+        print(f"P5 hợp tác có lợi nhất ở {LABELS[best]} (×{stage_speed[best]:.1f}) và ít nhất ở {LABELS[worst]} "
+              f"(×{stage_speed[worst]:.1f}).")
+        print("Mỗi hypothesis chấm trên toàn bộ correspondence; phần việc V7 chia cho warp tăng theo số match, "
+              "còn fit H và Jacobi giữ nguyên ở mọi mức.")
     display(pd.DataFrame(rows).set_index("Mức"))
     for sentence in notes:
         print(sentence)
 
 
-def results():
+def style_axis(ax, title, ylabel):
+    ax.set_title(title, fontsize=12)
+    ax.set_ylabel(ylabel, fontsize=10)
+    ax.tick_params(axis="both", labelsize=10)
+    ax.tick_params(axis="x", rotation=0)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.grid(axis="y", alpha=0.3)
+    ax.set_axisbelow(True)
+
+
+def save_figure(fig, path):
+    """Lưu PNG (dpi 160, bbox tight) và hiển thị đúng file đó, để legend đặt ngoài vùng vẽ không bị cắt."""
     import matplotlib.pyplot as plt
+    fig.savefig(path, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+    display(PngImage(filename=str(path)))
+
+
+def grouped_bars(ax, table, log=False, label_best=False):
+    """table: index = mức (720p/1080p/4K), cột = version. Một nhóm 8 cột cho mỗi mức."""
+    width = 0.8 / len(table.columns)
+    positions = np.arange(len(table.index))
+    bars = {}
+    for i, version in enumerate(table.columns):
+        bars[version] = ax.bar(positions + (i - (len(table.columns) - 1) / 2) * width, table[version], width,
+                               color=VERSION_COLORS[version], label=f"V{version}", **BAR_STYLE)
+    ax.set_xticks(positions, table.index)
+    if log:
+        ax.set_yscale("log")
+    if label_best:
+        for j, level in enumerate(table.index):
+            version = table.loc[level].idxmax()
+            bar = bars[version][j]
+            ax.annotate(f"{table.loc[level, version]:.1f}×", (bar.get_x() + bar.get_width() / 2, bar.get_height()),
+                        xytext=(0, 3), textcoords="offset points", ha="center", va="bottom", fontsize=9)
+    return bars
+
+
+def comparison_chart(aggregate, path):
+    import matplotlib.pyplot as plt
+    speed = aggregate.rdiv(aggregate[0], axis=0)
+    fig, axes = plt.subplots(1, 2, figsize=(15, 4.8))
+    grouped_bars(axes[0], aggregate, log=True)
+    style_axis(axes[0], "E2E trung bình, cùng tập cặp thành công ở mọi version", "E2E (ms, thang log)")
+    grouped_bars(axes[1], speed, log=True, label_best=True)
+    style_axis(axes[1], "Speedup E2E so V0 (tỷ số thời gian trung bình)", "Speedup (×, thang log)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=8, frameon=False,
+               title="Phiên bản", fontsize=10, title_fontsize=10)
+    fig.tight_layout()
+    save_figure(fig, path)
+    return speed
+
+
+def breakdown_chart(selected, e2e, version, path):
+    """selected: index = mức, cột = PARTS (ms). Bỏ thành phần < MIN_PART_MS ở mọi mức; trả về danh sách đã bỏ."""
+    import matplotlib.pyplot as plt
+    dropped = [part for part in PARTS if (selected[part] < MIN_PART_MS).all()]
+    kept = [part for part in PARTS if part not in dropped]
+    fig, ax = plt.subplots(figsize=(9, 4.8))
+    positions = np.arange(len(selected.index))
+    bottom = np.zeros(len(selected.index))
+    for part in kept:
+        ax.bar(positions, selected[part], 0.55, bottom=bottom, color=PART_COLORS[part], label=PART_LABELS[part], **BAR_STYLE)
+        bottom += selected[part].to_numpy()
+    for x, total in zip(positions, e2e):
+        ax.annotate(f"{total:.2f} ms", (x, total), xytext=(0, 3), textcoords="offset points",
+                    ha="center", va="bottom", fontsize=10)
+    ax.set_xticks(positions, selected.index)
+    ax.set_ylim(0, 1.12 * float(np.max(e2e)))
+    style_axis(ax, f"Breakdown E2E của V{version}, bản có E2E trung bình thấp nhất", "ms")
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False, fontsize=10)
+    save_figure(fig, path)
+    return dropped
+
+
+def results():
     frames = [pd.read_csv(OUT / f"timings_v{v}.csv") for v in VERSIONS]
     data = with_overhead(pd.concat(frames, ignore_index=True))
     assert data.session.nunique() == 1 and data.gpu.nunique() == 1 and data.session.iloc[0] == SESSION
@@ -955,30 +1115,31 @@ def results():
         comparison[f"speedup_previous_v{v}"] = pivot[v - 1] / pivot[v]
     comparison.to_csv(OUT / "comparison.csv")
     means.to_csv(OUT / "summary.csv")
-    display(comparison)
-    print("Speedup dùng E2E mean theo từng cặp; ô thiếu là cấu hình thất bại, không điền thời gian giả.")
     complete = pivot.dropna()
     if complete.empty:
         raise AssertionError("Không có cấu hình thành công chung mọi version")
-    aggregate = complete.groupby(level="resolution").mean().reindex(SIZES)
+    aggregate = complete.groupby(level="resolution").mean().reindex(SIZES).dropna()
     aggregate.index = [LABELS[r] for r in aggregate.index]
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4))
-    aggregate.plot.bar(ax=axes[0], ylabel="E2E mean (ms)", title="Cùng tập cặp ảnh thành công ở mọi version", logy=True)
-    speed = aggregate.copy()
-    for v in VERSIONS:
-        speed[v] = aggregate[0] / aggregate[v]
-    speed.plot.bar(ax=axes[1], ylabel="Speedup E2E so V0", title="Tỷ số của thời gian trung bình", logy=True)
-    fig.tight_layout(); fig.savefig(OUT / "comparison.png", dpi=160); display(fig); plt.close(fig)
+    speed = aggregate.rdiv(aggregate[0], axis=0)
     best = int(aggregate.mean().idxmin())
+    for level in aggregate.index:
+        top = int(speed.loc[level].idxmax())
+        print(f"{level}: V{top} nhanh nhất với E2E {aggregate.loc[level, top]:.2f} ms, ×{speed.loc[level, top]:.1f} so V0.")
+    print(f"Chart dùng {len(complete)} cấu hình thành công ở mọi version; ô trống trong bảng là cấu hình thất bại.")
+    comparison_chart(aggregate, OUT / "comparison.png")
     comparable = data.set_index(["pair_id", "resolution"])
-    selected = comparable[comparable.version == best].loc[complete.index].groupby("resolution")[PARTS].mean().reindex(SIZES)
+    rows = comparable[comparable.version == best].loc[complete.index]
+    selected = rows.groupby("resolution")[PARTS].mean().reindex(SIZES).dropna()
+    e2e = rows.groupby("resolution").e2e_ms.mean().reindex(selected.index)
     selected.index = [LABELS[r] for r in selected.index]
-    ax = selected.plot.bar(stacked=True, figsize=(9, 4), ylabel="ms",
-                           title=f"Breakdown V{best} — bản có E2E trung bình thấp nhất (stage, transfer, overhead)")
-    ax.figure.tight_layout(); ax.figure.savefig(OUT / "breakdown.png", dpi=160); display(ax.figure); plt.close(ax.figure)
-    print(f"Breakdown V{best} (ms): p1–p6 là stage event, h2d/d2h là transfer, overhead là phần còn lại của E2E.")
-    display(selected)
-    print("Mean/min/std E2E (ms) trên các lượt lặp của cùng cặp ảnh, độ phân giải và version:")
+    dropped = breakdown_chart(selected, e2e.to_numpy(), best, OUT / "breakdown.png")
+    if dropped:
+        print(f"Breakdown bỏ các thành phần dưới {MIN_PART_MS} ms ở mọi mức: " + ", ".join(PART_LABELS[p] for p in dropped) + ".")
+    print("Bảng 1 — E2E mean (ms) của mọi cặp và version, speedup so V0 và so bản trước.")
+    display(comparison)
+    print(f"Bảng 2 — breakdown của V{best} (ms).")
+    display(selected.rename(columns=PART_LABELS).assign(**{"E2E": e2e.to_numpy()}))
+    print("Bảng 3 — mean, min và std E2E (ms) trên các lượt đo của cùng cặp, mức và version.")
     display(means)
 
 
@@ -1058,9 +1219,6 @@ def gallery():
             if image.exists():
                 paths.append((f"V{version}", image))
         show_images(f"{row.pair_id} — {row.pair_type}", paths)
-    failures = [f for v in VERSIONS for f in json.loads((OUT / f"failures_v{v}.json").read_text())]
-    if failures:
-        display(pd.DataFrame(failures))
     folder = OUT / "failure_control"
     folder.mkdir(exist_ok=True)
     left, right = folder / "a.ppm", folder / "b.ppm"
@@ -1077,46 +1235,168 @@ def gallery():
             reasons.append({"Version": v, "Thông báo": reason})
         else:
             raise AssertionError("Ảnh phẳng không được tạo panorama")
-    show_images("Failure control — ảnh tổng hợp không có góc", [("Ảnh A", left), ("Ảnh B", right)])
+    print("Đối chứng hai ảnh một màu: mọi bản dừng trước warping vì ảnh không có góc FAST và không đủ correspondence để ước lượng H.")
+    show_images("Đối chứng — hai ảnh một màu", [("Ảnh A", left), ("Ảnh B", right)])
     display(pd.DataFrame(reasons))
-    print("Hai ảnh một màu không chứa góc FAST. Mọi bản dừng trước warping vì không đủ correspondences để ước lượng H.")
 
 
-def inlier_spread():
-    """Keypoints, matches, inliers, reprojection và độ phân tán không gian của inliers trên ảnh A, mọi cặp và mức."""
+def image_statistics(path):
+    """Độ sáng trung bình ảnh xám và % pixel có |∇| > GRADIENT_THRESHOLD (sai phân trung tâm, thang 0–255)."""
+    with Image.open(path) as image:
+        gray = np.asarray(image.convert("L"), dtype=np.float32)
+    gy, gx = np.gradient(gray)
+    return float(gray.mean()), float(100 * (np.hypot(gx, gy) > GRADIENT_THRESHOLD).mean())
+
+
+def inlier_points(metrics, trace, width):
+    """Toạ độ trên ảnh A của các match có sai số chiếu B→A ≤ ngưỡng RANSAC với H của metrics (H cuối hoặc H bị từ chối)."""
+    if not trace or not trace.get("matches") or not any(metrics.get("H_B_to_A", [])):
+        return np.zeros((0, 2))
+    a = np.array([trace["a"][i][:2] for i, j, *_ in trace["matches"]], dtype=float)
+    b = np.array([trace["b"][j][:2] for i, j, *_ in trace["matches"]], dtype=float)
+    p = np.asarray(metrics["H_B_to_A"], dtype=float).reshape(3, 3) @ np.c_[b, np.ones(len(b))].T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        error = np.linalg.norm((p[:2] / p[2]).T - a, axis=1)
+    return a[error <= threshold(width)]
+
+
+def failure_rows(version=0):
+    """Mỗi cặp × mức của một version: ảnh đầu vào, counts, kết quả, lý do và độ phân tán inlier."""
     inputs = pd.read_csv(OUT / "inputs.csv")
-    failures = {(f["pair_id"], f["resolution"]): f["reason"] for v in VERSIONS
-                for f in json.loads((OUT / f"failures_v{v}.json").read_text())}
     rows = []
     for row in inputs.itertuples():
-        folder = next((OUT / row.pair_id / row.resolution / f"v{v}" for v in VERSIONS
-                       if (OUT / row.pair_id / row.resolution / f"v{v}" / "trace.json").is_file()), None)
-        base = {"Cặp": row.pair_id, "Loại": row.pair_type, "Mức": LABELS[row.resolution]}
-        if folder is None:
-            rows.append({**base, "Bản": "—", "Kết quả": "thất bại", "Lý do": failures.get((row.pair_id, row.resolution), "")[-160:]})
-            continue
-        metrics = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
-        trace = json.loads((folder / "trace.json").read_text(encoding="utf-8"))
-        a = np.array([trace["a"][i][:2] for i, j, *_ in trace["matches"]], dtype=float).reshape(-1, 2)
-        b = np.array([trace["b"][j][:2] for i, j, *_ in trace["matches"]], dtype=float).reshape(-1, 2)
-        h = np.asarray(metrics["H_B_to_A"], dtype=float).reshape(3, 3)
-        p = h @ np.c_[b, np.ones(len(b))].T
-        error = np.linalg.norm((p[:2] / p[2]).T - a, axis=1) if len(b) else np.zeros(0)
-        points = a[error <= threshold(row.width)]
+        folder = OUT / row.pair_id / row.resolution / f"v{version}"
+        metrics = run_metrics(folder) or {}
+        trace_path = folder / "trace.json"
+        trace = json.loads(trace_path.read_text(encoding="utf-8")) if trace_path.is_file() else None
+        (light_a, edge_a), (light_b, edge_b) = image_statistics(ROOT / row.a), image_statistics(ROOT / row.b)
+        points = inlier_points(metrics, trace, row.width)
         if len(points):
             (x0, y0), (x1, y1) = points.min(axis=0), points.max(axis=0)
             bbox = 100 * (x1 - x0) * (y1 - y0) / (row.width * row.height)
             cells = len({(min(int(4 * x / row.width), 3), min(int(4 * y / row.height), 3)) for x, y in points})
         else:
-            bbox, cells = 0.0, 0
-        rows.append({**base, "Bản": folder.name.upper(), "Kết quả": "thành công",
-                     "Keypoints A": metrics["keypoints_a"], "Keypoints B": metrics["keypoints_b"],
-                     "Matches": metrics["matches"], "Inliers": metrics["inliers"],
-                     "Reprojection (px)": metrics["mean_reprojection_px"],
-                     "BBox inlier (% ảnh A)": bbox, "Ô lưới 4×4 có inlier": cells})
-    display(pd.DataFrame(rows))
-    print("BBox và lưới 4×4 tính trên ảnh A từ trace: inlier là match có sai số chiếu B→A ≤ ngưỡng RANSAC của mức đó với H cuối. "
-          "Cột Inliers là số RANSAC báo trong metrics.")
+            bbox, cells = math.nan, 0
+        inliers = metrics.get("inliers")
+        rows.append({"Cặp": row.pair_id, "Loại": row.pair_type, "Mức": LABELS[row.resolution], "resolution": row.resolution,
+                     "Độ sáng A": light_a, "Độ sáng B": light_b, "Gradient mạnh A (%)": edge_a, "Gradient mạnh B (%)": edge_b,
+                     "Keypoints A": metrics.get("keypoints_a"), "Keypoints B": metrics.get("keypoints_b"),
+                     "Matches": metrics.get("matches"), "Inliers": inliers if inliers is None or inliers >= 0 else None,
+                     "Kết quả": "thành công" if metrics.get("success") else "thất bại",
+                     "Lý do": "" if metrics.get("success") else metrics.get("reason", "không có metrics"),
+                     "Inlier trên ảnh A": len(points), "BBox inlier (% ảnh A)": bbox, "Ô lưới 4×4 có inlier": cells})
+    return pd.DataFrame(rows)
+
+
+def quota():
+    return f"{KEYPOINT_QUOTA:,}".replace(",", ".")
+
+
+def span(values, digits=0):
+    low, high = float(np.nanmin(values)), float(np.nanmax(values))
+    return f"{low:.{digits}f}" if round(low, digits) == round(high, digits) else f"{low:.{digits}f}–{high:.{digits}f}"
+
+
+def gpu_consistency(failed):
+    """V1–V7 so với V0 trên các cấu hình V0 thất bại: cùng lý do và cùng counts khi metrics lỗi có sẵn."""
+    reasons, counts_equal = [], []
+    for row in failed.itertuples():
+        base = run_metrics(OUT / row.Cặp / row.resolution / "v0") or {}
+        for v in GPU_VERSIONS:
+            metrics = run_metrics(OUT / row.Cặp / row.resolution / f"v{v}")
+            if metrics is None or metrics.get("success"):
+                reasons.append(False)
+                continue
+            reasons.append(metrics.get("reason", "").removeprefix("GPU: ") == base.get("reason"))
+            counts_equal.append(all(metrics.get(k) == base.get(k) for k in ("keypoints_a", "keypoints_b", "matches", "inliers")))
+    return all(reasons), counts_equal
+
+
+def failure_analysis():
+    """Mục 8: so 4 cặp ở 3 mức (V0) theo ảnh đầu vào, keypoints so quota, matches, inliers, lý do và phân tán inlier."""
+    table = failure_rows(0)
+    failed, standard = table[table["Kết quả"] == "thất bại"], table[table["Kết quả"] == "thành công"]
+    ok = standard[standard.Loại == "standard"]
+    if not ok.empty:
+        print(f"Các cặp standard thành công ở {len(ok)} cấu hình; keypoints {span(ok[['Keypoints A', 'Keypoints B']].values)}/ảnh "
+              f"so với quota {quota()}, matches {span(ok.Matches)}, inliers {span(ok.Inliers)}.")
+    for pair, group in failed.groupby("Cặp", sort=False):
+        levels = ", ".join(group.Mức)
+        for reason in group["Lý do"].unique():
+            print(f"{pair} thất bại ở {levels}: {reason}.")
+        print(f"Độ sáng trung bình của {pair} là {span(group[['Độ sáng A', 'Độ sáng B']].values)}/255, so với "
+              f"{span(ok[['Độ sáng A', 'Độ sáng B']].values)} ở các cặp standard.")
+        print(f"Pixel có |∇| > {GRADIENT_THRESHOLD} chiếm {span(group[['Gradient mạnh A (%)', 'Gradient mạnh B (%)']].values, 1)}% "
+              f"ảnh, so với {span(ok[['Gradient mạnh A (%)', 'Gradient mạnh B (%)']].values, 1)}% ở các cặp standard.")
+        if group["Keypoints A"].notna().all():
+            share = 100 * group[["Keypoints A", "Keypoints B"]].values / KEYPOINT_QUOTA
+            print(f"Keypoints đạt {span(group[['Keypoints A', 'Keypoints B']].values)}/ảnh, bằng {span(share, 1)}% quota {quota()}.")
+            print(f"Matches sau ratio test và kiểm tra tương hỗ: {span(group.Matches)}; inliers của model RANSAC chọn: "
+                  f"{span(group.Inliers.astype(float))}.")
+        else:
+            print("Metrics lỗi của V0 không có counts; bảng chỉ ghi lý do.")
+    if not failed.empty:
+        same, counts_equal = gpu_consistency(failed)
+        if same:
+            extra = " và cùng keypoints, matches, inliers" if counts_equal and all(counts_equal) else ""
+            print(f"V1–V{max(VERSIONS)} thất bại ở đúng các cấu hình trên với cùng lý do như V0{extra}.")
+        else:
+            print(f"CẢNH BÁO: kết quả của V1–V{max(VERSIONS)} khác V0 trên các cấu hình V0 thất bại.")
+    print(f"Độ sáng là mức xám trung bình (0–255); gradient mạnh là tỷ lệ pixel có |∇| > {GRADIENT_THRESHOLD} mức xám/px "
+          f"theo sai phân trung tâm.")
+    columns = ["Cặp", "Mức", "Độ sáng A", "Độ sáng B", "Gradient mạnh A (%)", "Gradient mạnh B (%)", "Keypoints A",
+               "Keypoints B", "Matches", "Inliers", "Kết quả", "Lý do"]
+    with pd.option_context("display.max_columns", None, "display.width", 250):
+        display(table[columns])
+    print("Phân tán inlier trên ảnh A: match có sai số chiếu B→A ≤ ngưỡng RANSAC của mức đó; ca thành công dùng H cuối, "
+          "ca thất bại dùng H mà bước kiểm tra hình học từ chối.")
+    spread = table[table["Inlier trên ảnh A"] > 0]
+    for pair, group in spread[spread["Kết quả"] == "thất bại"].groupby("Cặp", sort=False):
+        good = spread[spread["Kết quả"] == "thành công"]
+        print(f"Inlier của H bị từ chối ở {pair} nằm trong bbox {span(group['BBox inlier (% ảnh A)'], 1)}% ảnh A, so với "
+              f"{span(good['BBox inlier (% ảnh A)'], 1)}% ở các cặp thành công.")
+    spread = spread[["Cặp", "Mức", "Kết quả", "Inlier trên ảnh A", "BBox inlier (% ảnh A)",
+                                                   "Ô lưới 4×4 có inlier"]]
+    display(spread)
+
+
+def failure_images(pair=None, resolution="medium"):
+    """Hai ảnh đầu vào của cặp challenging, tăng sáng ×DISPLAY_GAIN chỉ để xem, kèm keypoints/matches/inliers V0."""
+    import matplotlib.pyplot as plt
+    inputs = pd.read_csv(OUT / "inputs.csv")
+    rows = inputs[(inputs.pair_id == pair) if pair else (inputs.pair_type == "challenging")]
+    rows = rows[rows.resolution == resolution]
+    if rows.empty:
+        print("Không có cặp challenging trong dataset.")
+        return
+    row = next(rows.itertuples())
+    folder = OUT / row.pair_id / resolution / "v0"
+    metrics = run_metrics(folder) or {}
+    trace = json.loads((folder / "trace.json").read_text(encoding="utf-8")) if (folder / "trace.json").is_file() else None
+    fig, axes = plt.subplots(1, 2, figsize=(15, 4.6))
+    inliers = inlier_points(metrics, trace, row.width) if trace else np.zeros((0, 2))
+    matched = {side: {m[k] for m in trace["matches"]} for k, side in enumerate("ab")} if trace else {"a": set(), "b": set()}
+    for ax, side, path in zip(axes, "ab", (row.a, row.b)):
+        with Image.open(ROOT / path) as image:
+            pixels = np.clip(np.asarray(image.convert("RGB"), dtype=np.float32) * DISPLAY_GAIN, 0, 255).astype(np.uint8)
+        ax.imshow(pixels)
+        ax.set_title(f"Ảnh {side.upper()}", fontsize=12)
+        ax.axis("off")
+        if trace:
+            points = np.array([k[:2] for k in trace[side]], dtype=float).reshape(-1, 2)
+            chosen = np.array([trace[side][i][:2] for i in sorted(matched[side])], dtype=float).reshape(-1, 2)
+            ax.scatter(points[:, 0], points[:, 1], s=14, facecolors="none", edgecolors="#87CEEB", linewidths=0.8,
+                       label=f"Keypoint V0 ({len(points)})")
+            ax.scatter(chosen[:, 0], chosen[:, 1], s=40, facecolors="none", edgecolors="#FFD8A8", linewidths=1.4,
+                       label=f"Có match ({len(chosen)})")
+            if side == "a" and len(inliers):
+                ax.scatter(inliers[:, 0], inliers[:, 1], s=70, marker="x", color="#F4A7B9", linewidths=1.6,
+                           label=f"Inlier của H bị từ chối ({len(inliers)})")
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=3, frameon=False, fontsize=9)
+    fig.tight_layout()
+    print(f"{row.pair_id}, {LABELS[resolution]}: ảnh hiển thị được tăng sáng ×{DISPLAY_GAIN:g} chỉ để xem; pipeline chạy trên ảnh gốc."
+          + ("" if trace else " Không có trace V0 để vẽ keypoints."))
+    save_figure(fig, OUT / f"failure_{row.pair_id}.png")
 
 
 def allocation_analysis():
@@ -1131,14 +1411,11 @@ def allocation_analysis():
                      "host_output V4": b.host_output_ms, "host_output V5": a.host_output_ms,
                      "d2h V4": b.d2h_ms, "d2h V5": a.d2h_ms})
     table = pd.DataFrame(rows).set_index("Mức")
-    display(table)
     for label, r in table.iterrows():
-        saved = {name: r[f"{name} V4"] - r[f"{name} V5"] for name in ("device_alloc", "host_output", "d2h")}
-        total = r["E2E warm V4"] - r["E2E warm V5"]
-        print(f"{label}: E2E warm {r['E2E warm V4']:.2f} → {r['E2E warm V5']:.2f} ms (tiết kiệm {total:.2f} ms, "
-              f"×{ratio(r['E2E warm V4'], r['E2E warm V5']):.2f}); trong đó host_output {saved['host_output']:.2f} ms, "
-              f"d2h {saved['d2h']:.2f} ms, device_alloc {saved['device_alloc']:.2f} ms. "
-              f"E2E cold {r['E2E cold V4']:.2f} → {r['E2E cold V5']:.2f} ms: lần gọi đầu của V5 vẫn trả chi phí cấp phát workspace.")
+        saved = {name: r[f"{name} V4"] - r[f"{name} V5"] for name in ("host_output", "d2h", "device_alloc")}
+        top = max(saved, key=saved.get)
+        print(f"{label}: phần tiết kiệm lớn nhất là {top} ({saved[top]:.2f} ms); host_output {saved['host_output']:.2f} ms, "
+              f"d2h {saved['d2h']:.2f} ms, device_alloc {saved['device_alloc']:.2f} ms.")
     for resolution in ("large", "small"):
         calls = {v: api_summary(v, resolution) for v in (4, 5)}
         have = {v: c.loc[ALLOC_GROUP] for v, c in calls.items() if c is not None and ALLOC_GROUP in c.index}
@@ -1146,14 +1423,13 @@ def allocation_analysis():
                   for v, c in calls.items() if c is not None}
         if have or pinned:
             print(f"Nsight {LABELS[resolution]} (số lần gọi chia cho {RUNS + 1} lần cudaPipeline của trace, gồm warm-up): " + "; ".join(
-                f"V{v} cudaMalloc/cudaFree {have[v]['lần gọi / lượt']:.2f} lần/lượt, cudaMallocHost {pinned.get(v, 0):.2f} lần/lượt"
+                f"V{v} cudaMalloc/cudaFree {have[v]['lần gọi / lượt']:.1f} lần/lượt, cudaMallocHost {pinned.get(v, 0):.1f} lần/lượt"
                 for v in sorted(have)))
     data = pd.read_csv(OUT / "timings_v5.csv")
     if "timed_workspace_allocations" in data:
-        print(f"Số lần cấp phát của workspace trong các lượt đo V5 (không tính warm-up): tối đa "
-              f"{int(data.timed_workspace_allocations.max())} trên mọi cặp và mức.")
-    print("Tối ưu này có ích khi cùng một tiến trình ghép nhiều lần với kích thước tương tự (chuỗi ảnh, video, "
-          "nhiều lượt đo): chi phí cấp phát chỉ trả một lần ở lần gọi đầu.")
+        print(f"Workspace V5 cấp phát tối đa {int(data.timed_workspace_allocations.max())} lần trong các lượt đo "
+              "(không tính warm-up) trên mọi cặp và mức.")
+    display(table)
 
 
 def best_version(resolution="large"):
@@ -1165,14 +1441,14 @@ def next_steps():
     """Số liệu cho hướng tiếp theo từ bản có E2E thấp nhất ở 4K: H2D đầu vào, blur, P1–P3 của hai ảnh."""
     best = best_version()
     m = mean_by_resolution(best).loc["large"]
-    print(f"Bản có E2E thấp nhất ở 4K là V{best} ({m.e2e_ms:.2f} ms).")
-    print(f"H2D ảnh đầu vào (pageable): {m.h2d_ms:.2f} ms ({100 * m.h2d_ms / m.e2e_ms:.1f}% E2E) → pinned staging cho input.")
+    print(f"Bản có E2E thấp nhất ở 4K là V{best} với {m.e2e_ms:.2f} ms.")
+    print(f"H2D ảnh đầu vào từ bộ nhớ pageable mất {m.h2d_ms:.2f} ms ({100 * m.h2d_ms / m.e2e_ms:.1f}% E2E).")
     table = kernel_summary(best, "large")
     if table is not None and "blur" in table.index:
-        print(f"blur: hạng {int(table.loc['blur', 'hạng'])} trong Nsight 4K với {table.loc['blur', '% thời gian kernel']:.1f}% thời gian "
-              f"kernel ({table.loc['blur', 'ms / lượt']:.2f} ms/lượt) → shared-memory tiling.")
+        print(f"Kernel blur đứng hạng {int(table.loc['blur', 'hạng'])} trong Nsight 4K với "
+              f"{table.loc['blur', '% thời gian kernel']:.1f}% thời gian kernel ({table.loc['blur', 'ms / lượt']:.2f} ms/lượt).")
     early = m.p1_ms + m.p2_ms + m.p3_ms
-    print(f"P1–P3 của hai ảnh chạy nối tiếp: {early:.2f} ms ({100 * early / m.e2e_ms:.1f}% E2E) → hai CUDA stream, mỗi ảnh một stream.")
+    print(f"P1–P3 của hai ảnh chạy nối tiếp trên một stream, tổng {early:.2f} ms ({100 * early / m.e2e_ms:.1f}% E2E).")
 
 
 def lessons():
@@ -1180,8 +1456,8 @@ def lessons():
     means = {v: mean_by_resolution(v) for v in VERSIONS}
     for k in GPU_VERSIONS[1:]:
         stage, before, after = TARGET_STAGE[k], means[k - 1].loc["large"], means[k].loc["large"]
-        print(f"{VERSIONS[k]}: ở 4K, {stage} ×{ratio(before[stage], after[stage]):.2f} và E2E "
-              f"×{ratio(before.e2e_ms, after.e2e_ms):.2f} so V{k-1}.")
+        print(f"{VERSIONS[k]}: ở 4K, {stage} ×{ratio(before[stage], after[stage]):.1f} và E2E "
+              f"×{ratio(before.e2e_ms, after.e2e_ms):.1f} so V{k-1}.")
     last = max(VERSIONS)
     for resolution in SIZES:
         m = means[last].loc[resolution]
@@ -1196,7 +1472,7 @@ def lessons():
     calls = {v: api_summary(v, "large") for v in (4, 5)}
     if all(c is not None and ALLOC_GROUP in c.index for c in calls.values()):
         print(f"cudaMalloc/cudaFree mỗi lượt ở 4K: V4 {calls[4].loc[ALLOC_GROUP, 'lần gọi / lượt']:.0f} lần, "
-              f"V5 {calls[5].loc[ALLOC_GROUP, 'lần gọi / lượt']:.2f} lần (tính cả warm-up).")
+              f"V5 {calls[5].loc[ALLOC_GROUP, 'lần gọi / lượt']:.1f} lần (tính cả warm-up).")
     four, five = means[4].loc["large"], means[5].loc["large"]
     print(f"Đường cấp phát + output ở 4K (device_alloc + host_output + d2h): V4 {four.alloc_path_ms:.2f} ms, "
           f"V5 {five.alloc_path_ms:.2f} ms; E2E cold V5 {five.cold_e2e_ms:.2f} ms so với warm {five.e2e_ms:.2f} ms.")

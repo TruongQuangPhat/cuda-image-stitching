@@ -56,6 +56,30 @@ void trace(const std::string& path, const PipelineResult& r) {
     out.close();
     if (!out) throw std::runtime_error("Failed writing trace");
 }
+// Metrics of a run that stops before the panorama: the reason, the counts reached and the model RANSAC kept.
+// Written on the error path only; the success metrics format is unchanged.
+void failureReport(const std::string& metrics, const std::string& trace_path, const PipelineConfig& config,
+                   const std::string& environment, int input_width, int input_height, const StitchFailure& failure) {
+    const PipelineResult& r = failure.partial;
+    std::string reason;
+    for (const char c : std::string(failure.what())) {
+        if (c == '"' || c == '\\') reason += '\\';
+        reason += c;
+    }
+    std::ofstream out(metrics);
+    if (!out) throw std::runtime_error("Cannot write metrics "+metrics);
+    out << std::setprecision(17) << "{\"success\":false,\"version\":" << config.version
+        << ",\"threshold_px\":" << config.threshold << ",\"environment\":" << environment
+        << ",\"reason\":\"" << reason << "\",\"keypoints_a\":" << r.keypoints_a << ",\"keypoints_b\":" << r.keypoints_b
+        << ",\"matches\":" << r.matches << ",\"inliers\":" << r.inliers << ",\"ransac_iteration\":" << r.ransac_iteration
+        << ",\"mean_reprojection_px\":" << r.reprojection_px << ",\"input_width\":" << input_width
+        << ",\"input_height\":" << input_height << ",\"H_B_to_A\":[";
+    for (int i = 0; i < 9; ++i) out << (i ? "," : "") << r.H[i];
+    out << "]}\n";
+    out.close();
+    if (!out) throw std::runtime_error("Failed writing metrics");
+    if (!trace_path.empty() && (!r.features_a.keypoints.empty() || !r.features_b.keypoints.empty())) trace(trace_path,r);
+}
 } // namespace
 
 std::string canvasError(const geometry::Canvas& canvas) {
@@ -92,7 +116,21 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
     auto matches = matching::match(da,db,matching_config);
     if (!matches.valid) throw std::runtime_error(matches.error_message);
     out.stage_ms[3] = elapsed(start); start = Clock::now();
-    if (matches.matches.size() < 4) throw std::runtime_error("Need at least four unambiguous matches");
+    // Error path only: keep the counts, the model RANSAC kept (if any), keypoints and matches for the failure report.
+    const auto fail = [&](const std::string& reason, const geometry::Model* model) {
+        PipelineResult partial;
+        partial.keypoints_a = static_cast<int>(da.keypoints.size()); partial.keypoints_b = static_cast<int>(db.keypoints.size());
+        partial.matches = static_cast<int>(matches.matches.size());
+        partial.inliers = model ? model->count : -1;
+        if (model) {
+            std::copy(model->h.v,model->h.v+9,partial.H.begin());
+            partial.ransac_iteration = model->iteration;
+            if (model->count > 0) partial.reprojection_px = model->error/model->count;
+        }
+        partial.features_a = da; partial.features_b = db; partial.match_list = matches.matches;
+        throw StitchFailure(reason,std::move(partial));
+    };
+    if (matches.matches.size() < 4) fail("Need at least four unambiguous matches",nullptr);
     std::vector<geometry::PointPair> points;
     for (const auto& m : matches.matches) {
         const auto& pa = da.keypoints[m.index_a]; const auto& pb = db.keypoints[m.index_b];
@@ -104,12 +142,12 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
         geometry::score(candidate,points.data(),static_cast<int>(points.size()),config.threshold);
         if (geometry::better(candidate,best)) best = candidate;
     }
-    if (best.count < 4) throw std::runtime_error("RANSAC found fewer than four inliers");
+    if (best.count < 4) fail("RANSAC found fewer than four inliers",&best);
     std::vector<int> inliers(points.size());
     const auto canvas = geometry::finalizeRefinement(best,points.data(),static_cast<int>(points.size()),
         config.threshold,inliers.data(),a.width,a.height,b.width,b.height);
     out.stage_ms[4] = elapsed(start); start = Clock::now();
-    if (!canvas.valid()) throw std::runtime_error(canvasError(canvas));
+    if (!canvas.valid()) fail(canvasError(canvas),&best);
     const auto output_start = Clock::now(); // same host output vector as the GPU path (inside P6 here)
     out.panorama = {canvas.width,canvas.height,std::vector<std::uint8_t>(static_cast<std::size_t>(canvas.width)*canvas.height*3)};
     out.host_output_ms = elapsed(output_start);
@@ -148,10 +186,13 @@ int runFinal(int argc, char** argv) {
         "  --trace                  diagnostic JSON of keypoints/descriptors/matches (not timed)\n";
     if (argc == 2 && std::string(argv[1]) == "--help") { std::cout << usage; return 0; }
     if (argc < 4) { std::cerr << usage; return 2; }
+    // Visible to the failure handler, which writes metrics/trace of a run that stops before the panorama.
+    PipelineConfig config;
+    std::string metrics = std::string(argv[3])+".json", trace_path;
+    std::string environment = "{\"gpu\":\"CPU-only build\"}";
+    int input_width = 0, input_height = 0;
     try {
-        PipelineConfig config;
         bool has_version = false;
-        std::string metrics = std::string(argv[3])+".json", trace_path;
         for (int i = 4; i < argc; i += 2) {
             const std::string flag = argv[i];
             if (i+1 >= argc) throw std::runtime_error("Missing value for "+flag);
@@ -172,7 +213,7 @@ int runFinal(int argc, char** argv) {
         if (config.threshold <= 0) throw std::runtime_error("--threshold must be positive");
         io::checkOutputPath(argv[3]);
         const auto a = io::readImage(argv[1]), b = io::readImage(argv[2]);
-        std::string environment = "{\"gpu\":\"CPU-only build\"}";
+        input_width = b.width; input_height = b.height;
 #ifdef STITCHING_CUDA
         environment = cudaEnvironment();
 #else
@@ -230,6 +271,14 @@ int runFinal(int argc, char** argv) {
                   << ", " << result.inliers << '/' << result.matches << " inliers, E2E mean " << mean
                   << " ms, min " << minimum << " ms; " << environment << '\n';
         return 0;
+    } catch (const StitchFailure& e) {
+#ifdef STITCHING_CUDA
+        releaseCudaWorkspace();
+#endif
+        std::cerr << "stitch failed: " << e.what() << '\n';
+        try { failureReport(metrics,trace_path,config,environment,input_width,input_height,e); }
+        catch (const std::exception& report) { std::cerr << "failure report not written: " << report.what() << '\n'; }
+        return 1;
     } catch (const std::exception& e) {
 #ifdef STITCHING_CUDA
         releaseCudaWorkspace();
