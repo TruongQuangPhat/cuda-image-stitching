@@ -6,9 +6,9 @@ Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chạy V
 
 | MSSV | Thành viên | Stage | Version | Việc khác |
 |---|---|---|---|---|
-| 23120318 | Trương Quang Phát | P1–P3 | V0/V1 phần P1–P3; V2, V3, V5, V6; V7 chọn và refine model (`selectRefineBlock`) | Cặp `night_challenging`; tích hợp V5–V7 và kiểm tra tính đúng |
-| 23120329 | Châu Huỳnh Phúc | P4–P5 | V0/V1 phần P4–P5; V7 chấm inlier theo warp (`scoreWarps`); kiểm tra V2 và V3 | — |
-| 23120334 | Huỳnh Tấn Phước | P6, tích hợp pipeline | V0/V1 phần P6; V4 | CLI và build, benchmark, notebook, slide |
+| 23120318 | Trương Quang Phát | P1–P3 | V0/V1 phần P1–P3; V6; V7 chọn và refine model (`selectRefineBlock`) | Tích hợp V6–V7 |
+| 23120329 | Châu Huỳnh Phúc | P4–P5 | V0/V1 phần P4–P5; V2; V3; V7 chấm inlier theo warp (`scoreWarps`) | Kiểm tra tính đúng (`check_final`) |
+| 23120334 | Huỳnh Tấn Phước | P6, tích hợp pipeline | V0/V1 phần P6; V4; V5 | CLI và build, benchmark, notebook, slide |
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 

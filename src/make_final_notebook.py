@@ -44,9 +44,9 @@ Pipeline ghép hai ảnh RGB có vùng chồng lấp thành một panorama, vi�
 
 | Thành viên | Stage | Version | Việc khác |
 |---|---|---|---|
-| 23120318 — Trương Quang Phát | P1 Tiền xử lý, P2 Keypoint, P3 Descriptor | V0/V1 phần P1–P3; V2 gom corner trước sort; V3 Harris tổng số nguyên; V5 workspace bền và output pinned; V6 descriptor một warp mỗi keypoint; V7 chọn và refine model song song (`selectRefineBlock`) | Chụp cặp `night_challenging`; tích hợp V5–V7 và kiểm tra tính đúng |
-| 23120329 — Châu Huỳnh Phúc | P4 Matching, P5 RANSAC/homography | V0/V1 phần P4–P5; V7 chấm inlier theo warp (`scoreWarps`); kiểm tra V2 và V3 | — |
-| 23120334 — Huỳnh Tấn Phước | P6 Warp+blend, tích hợp pipeline | V0/V1 phần P6; V4 render FP32 | CLI và build, benchmark, notebook, slide |
+| 23120318 — Trương Quang Phát | P1 Tiền xử lý, P2 Keypoint, P3 Descriptor | V0/V1 phần P1–P3; V6 descriptor một warp mỗi keypoint; V7 chọn và refine model song song (`selectRefineBlock`) | Tích hợp V6–V7 |
+| 23120329 — Châu Huỳnh Phúc | P4 Matching, P5 RANSAC/homography | V0/V1 phần P4–P5; V2 gom corner trước sort; V3 Harris tổng số nguyên; V7 chấm inlier theo warp (`scoreWarps`) | Kiểm tra tính đúng (`check_final`) |
+| 23120334 — Huỳnh Tấn Phước | P6 Warp+blend, tích hợp pipeline | V0/V1 phần P6; V4 render FP32; V5 workspace bền và output pinned | CLI và build, benchmark, notebook, slide |
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 
