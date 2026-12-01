@@ -19,6 +19,11 @@ def code(cell_id, text):
                   "execution_count": None, "outputs": [], "source": text.strip().splitlines(keepends=True)})
 
 
+def remark(name):
+    """Ô trống cho nhận xét viết tay sau khi chạy."""
+    md(f"<!-- NHẬN XÉT: {name} -->")
+
+
 def run_cell(cell_id, title, call):
     code(cell_id, f'# @title {title}\nreport.run("{cell_id}", lambda: {call})')
 
@@ -175,6 +180,7 @@ md("""
 run_cell("impl_v0", "Mã chính V0", "report.implementation(0)")
 run_cell("v0", "Đo V0", "report.measure(0)")
 run_cell("stages_v0", "Thời gian từng stage, stage chi phối và panorama V0", "report.stage_summary(0)")
+remark("V0")
 
 md("""
 ## 5. V1 — CUDA cơ bản
@@ -195,6 +201,7 @@ Ba kernel `<<<1,1>>>` (`countFeatures`, `gather`, `selectModel`) là các bướ
 run_cell("impl_v1", "Mã chính V1", "report.implementation(1)")
 run_cell("v1", "Đo, kiểm chứng với V0 và profile V1", "report.measure(1)")
 run_cell("speedup_v1", "Speedup V1 so V0", "report.speedup(1)")
+remark("V1")
 
 md("""
 ## 6. Các phiên bản tối ưu
@@ -267,6 +274,7 @@ for k, (bottleneck, idea, install) in SECTIONS.items():
     if k == 5:
         md("Cell dưới tách phần tiết kiệm của V5 theo `host_output_ms`, `d2h_ms` và `device_alloc_ms`, kèm số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt theo Nsight. Trace Nsight gồm warm-up, nơi V5 cấp phát workspace.")
         run_cell("allocation_v5", "(e) Workspace bền: lượt đo, warm-up và phần tiết kiệm", "report.allocation_analysis()")
+    remark(f"V{k}")
 
 md("""
 ## 7. So sánh cuối cùng
@@ -278,6 +286,7 @@ md("""
 **Nhiễu đo.** Cell dưới liệt kê mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean, với mean, min, std và thành phần đổi nhiều nhất. Khi min của bản sau vẫn thấp hơn, chênh lệch mean đến từ dao động giữa các lượt; khi output giống bản trước từng byte, chênh lệch không đến từ phép tính.
 """)
 run_cell("noise", "Các trường hợp bản sau chậm hơn", "report.noise()")
+remark("so sánh cuối")
 
 md("""
 ## 8. Ảnh trước và sau khi ghép
@@ -285,6 +294,7 @@ md("""
 Gallery hiển thị ảnh A, ảnh B (1080p), panorama V0 và panorama của bản tối ưu cuối cho mọi cặp trong `dataset/pairs.csv`. Inlier và reprojection đo độ khớp của H với các điểm khớp; cạnh công trình, bóng đôi và độ sáng vùng nối cho thấy chất lượng ghép trên toàn ảnh. Cell còn chạy đối chứng hai ảnh một màu để xác nhận cơ chế từ chối.
 """)
 run_cell("gallery", "Các cặp ảnh và panorama", "report.gallery()")
+remark("gallery")
 md("""
 ### Failure case: `night_challenging`
 
@@ -307,6 +317,7 @@ md("""
 - Mô hình chiếu trụ hoặc chiếu cầu thay homography cho ảnh panorama.
 - Kiểm tra số inlier tối thiểu và phân bố inlier trên lưới trước khi warp.
 """)
+remark("failure case")
 
 md("""
 ## 9. Kết luận
