@@ -2,19 +2,33 @@
 
 \begin{frame}{Tốc độ so với bản CPU}
   \centering
-  \includegraphics[height=0.72\textheight]{speedup}\\
-  {\small Ảnh 4K: V0 mất \VzeroFourK\,ms, V5 nhanh hơn \good{\BestSpeedupFourK~lần}. Đo trên \GPU, trung bình 5 lượt.}
+  \includegraphics[height=0.68\textheight]{speedup}\\
+  {\small V7 nhanh nhất ở mọi cỡ: 720p \BestSmall\,ms (\good{$\times$\BestSpeedupSmall}), 1080p \BestMedium\,ms (\good{$\times$\BestSpeedupMedium}), 4K \BestFourK\,ms (\good{$\times$\BestSpeedupFourK}).\\
+  Đo trên \GPU, trung bình 5 lượt sau một lượt khởi động, ba cặp chuẩn.}
 \end{frame}
 
-\begin{frame}{Thời gian từng bước ở ảnh 4K}
-  \begin{columns}[c]
-    \begin{column}{0.62\textwidth}
-      \includegraphics[width=\linewidth]{stages_4k}
-    \end{column}
-    \begin{column}{0.36\textwidth}
+\begin{frame}{Bảng thời gian (ms) và tốc độ}
+  \centering
+  \scriptsize
+  \input{figures/speedup_table.tex}\\[2mm]
+  {\footnotesize $\times$V0: so với bản CPU; $\times$trước: so với bản liền trước. Ảnh 4K của V0 mất vài giây, V7 dưới 50\,ms.}
+\end{frame}
+
+\begin{frame}{Sau V7, thời gian còn nằm ở đâu?}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \textbf{Ảnh 720p}
       \begin{itemize}\small
-        \item V4 gần như xoá bước 6, V5 thu nhỏ bước 2.
-        \item Ở V5, phần tính toán chỉ còn \alert{\KernelPctVfive\%}; còn lại là cấp phát bộ nhớ và chép dữ liệu.
+        \item Tính toán chiếm \alert{\KernelPctSmall\%}.
+        \item Phần lớn là bước 2 và bước 5: số việc theo điểm góc và giả thuyết, không giảm theo cỡ ảnh.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Ảnh 4K}
+      \begin{itemize}\small
+        \item Chép dữ liệu CPU$\leftrightarrow$GPU chiếm \alert{\TransferPctFourK\%}.
+        \item Chép hai ảnh vào GPU \HtoDFourK\,ms, lớn thứ hai sau bước 2 (\PtwoFourK\,ms).
+        \item Ảnh vào vẫn chép từ bộ nhớ thường (chưa ghim).
       \end{itemize}
     \end{column}
   \end{columns}
@@ -25,30 +39,30 @@
   \includegraphics[height=0.3\textheight]{input_school_a}\hspace{2mm}
   \includegraphics[height=0.3\textheight]{input_school_b}\\[2mm]
   \includegraphics[width=0.92\textwidth,height=0.4\textheight,keepaspectratio]{pano_school}\\
-  {\footnotesize Hai ảnh chụp ở hai vị trí, ảnh B xa hơn: chương trình tự nắn phối cảnh.}
+  {\footnotesize Hai ảnh chụp ở hai vị trí, ảnh B xa hơn: chương trình tự nắn phối cảnh. \SchoolInliers\ cặp ghép đúng (1080p).}
 \end{frame}
 
 \begin{frame}{Kết quả ghép: toà nhà và bờ sông}
   \centering
   \includegraphics[width=0.9\textwidth,height=0.35\textheight,keepaspectratio]{pano_building}\\[1mm]
   \includegraphics[width=0.9\textwidth,height=0.35\textheight,keepaspectratio]{pano_river}\\
-  {\footnotesize Vết mờ ở toà nhà là người đi bộ, có mặt ở ảnh này nhưng không có ở ảnh kia.}
+  {\footnotesize Vết mờ ở toà nhà là người đi bộ, có ở ảnh này nhưng không có ở ảnh kia. Cặp ghép đúng (1080p): toà nhà \BuildingInliers, bờ sông \RiverInliers.}
 \end{frame}
 
-\begin{frame}{Trường hợp thất bại: mặt tiền lặp lại}
+\begin{frame}{Trường hợp thất bại: đường ban đêm}
+  \centering
+  \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{night_keypoints}\\[1mm]
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
-      \includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{input_facade}\\[1pt]
-      {\scriptsize Hai ảnh: đứng yên, xoay máy}\\[3pt]
-      \includegraphics[width=\linewidth,height=0.34\textheight,keepaspectratio]{pano_facade}\\[1pt]
-      {\scriptsize Kết quả: cột và lan can bị \alert{chồng đôi}}
+      \begin{itemize}\scriptsize
+        \item Tối, ít chi tiết: chỉ \NightKeypoints\ điểm góc mỗi ảnh (giới hạn 2\,000); mặt đường không có điểm nào.
+        \item Vạch kẻ, dãy đèn giống nhau: còn \NightMatches\ cặp ghép, và đều sai.
+      \end{itemize}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{itemize}\small
-        \item Các ô cột, ban công gần như giống hệt nhau.
-        \item Điểm ở ô này bị ghép nhầm sang ô bên cạnh.
-        \item Ảnh B bị đặt lệch, nhưng số liệu vẫn trông bình thường: \alert{phải nhìn ảnh}.
-        \item Khắc phục: ưu tiên chi tiết không lặp (cây, cột đèn), kiểm tra lại vùng chồng lấp.
+      \begin{itemize}\scriptsize
+        \item Điểm đúng chỉ phủ \alert{\NightCoverage\%} ảnh A (cặp tốt: \GoodCoverage\%) $\Rightarrow$ phép biến đổi suy biến.
+        \item V0--V7 cùng \good{từ chối}, không xuất ảnh ghép sai.
       \end{itemize}
     \end{column}
   \end{columns}

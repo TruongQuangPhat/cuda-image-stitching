@@ -6,8 +6,8 @@
       \begin{itemize}\small
         \item \textbf{V0}: một luồng CPU. Ảnh 4K mất \alert{\VzeroFourK\,ms}.
         \item Bước 2 và bước 6 chiếm \alert{\VzeroPtwoPct\%} và \alert{\VzeroPsixPct\%} thời gian.
-        \item \textbf{V1}: mỗi điểm ảnh, mỗi điểm góc do một luồng GPU xử lý.
-        \item V1 nhanh hơn V0 \good{\VoneSpeedupFourK~lần} ở 4K.
+        \item \textbf{V1}: mỗi điểm ảnh, mỗi điểm góc, mỗi giả thuyết do một luồng GPU xử lý; dữ liệu ở lại GPU giữa các bước.
+        \item V1 nhanh hơn V0 \good{\VoneSpeedupSmall~lần} ở 720p, \good{\VoneSpeedupFourK~lần} ở 4K.
       \end{itemize}
     \end{column}
     \begin{column}{0.56\textwidth}
@@ -17,35 +17,89 @@
   \end{columns}
 \end{frame}
 
-\begin{frame}{Bốn bước tối ưu (V2--V5)}
+\begin{frame}{Chọn tối ưu theo số đo: V2--V4}
   \small
+  Mỗi bản sửa phần \alert{tốn thời gian nhất} của bản trước (đo từng bước + Nsight), giữ mọi cải tiến cũ.
+  \vspace{2mm}
+
   \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}Xl@{}}
     \toprule
-    & Vấn đề đo được & Cách làm & Kết quả (4K)\\
+    & Phần lớn nhất của bản trước & Cách làm & Kết quả (4K)\\
     \midrule
-    V2 & Sắp xếp cả điểm ảnh không phải góc & Lọc điểm góc trước, rồi mới sắp xếp & Bước 2: \OptTwoBefore\,$\to$\,\OptTwoAfter\,ms\\
-    V3 & Mỗi giả thuyết RANSAC do 1 luồng chấm & 32 luồng cùng chấm một giả thuyết & Gần như không đổi ($\times$\OptThreePrev)\\
-    V4 & Bước 6 tính bằng số thực kép (chậm trên GPU) & Đổi sang số thực đơn & Bước 6: \OptFourBefore\,$\to$\,\good{\OptFourAfter}\,ms\\
-    V5 & Bước 2 cũng dùng số thực kép & Cộng bằng số nguyên, kết quả y hệt & Bước 2: \OptFiveBefore\,$\to$\,\good{\OptFiveAfter}\,ms\\
+    V2 & Sắp xếp mọi điểm ảnh, kể cả điểm không phải góc (sort \TopOneFourKPct\% thời gian GPU) & Lọc điểm góc trước, rồi mới sắp xếp & Bước 2: \OptTwoBefore\,$\to$\,\OptTwoAfter\,ms\\
+    V3 & Tính độ “góc” bằng số thực kép (\TopTwoFourK\ \TopTwoFourKPct\%) & Cộng bằng số nguyên, kết quả y hệt & Bước 2: \OptThreeBefore\,$\to$\,\good{\OptThreeAfter}\,ms\\
+    V4 & Biến đổi ảnh bằng số thực kép (\TopThreeFourK\ \TopThreeFourKPct\%) & Đổi sang số thực đơn & Bước 6: \OptFourBefore\,$\to$\,\good{\OptFourAfter}\,ms\\
     \bottomrule
   \end{tabularx}
-  \vspace{4mm}
+  \vspace{3mm}
 
-  {\footnotesize Mỗi bản giữ các cải tiến của bản trước. Hướng tối ưu chọn theo số đo thời gian từng bước.}
+  {\footnotesize Toàn bộ thời gian (E2E) 4K nhanh thêm: V2 $\times$\OptTwoPrev, V3 $\times$\OptThreePrev, V4 $\times$\OptFourPrev\ so bản trước.}
 \end{frame}
 
-\begin{frame}{Vì sao V4 và V5 hiệu quả nhất}
+\begin{frame}{Vì sao V3 và V4 hiệu quả: số thực kép là cái bẫy}
   \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
+    \begin{column}{0.44\textwidth}
       \begin{itemize}\small
-        \item GPU phổ thông tính \alert{số thực kép chậm hơn 32--64 lần} số thực đơn.
-        \item Hai phần tốn thời gian GPU nhất đều dùng số thực kép: biến đổi ảnh (\NsysRenderPct\% ở V3) và tìm điểm góc (\NsysHarrisPct\% ở V4).
-        \item Chỉ đổi kiểu số: V4 lệch tối đa \MaxMaeVfour\ mức xám, V5 \good{giống hệt} V0.
+        \item GPU T4 tính \alert{số thực kép chậm hơn 32 lần} số thực đơn.
+        \item V3: độ dốc là hiệu hai byte, trọng số là số nguyên $\Rightarrow$ tổng vừa \texttt{int32}, \good{không sai một bit}. Bước 2 nhanh $\times$\OptThreeStage.
+        \item V4: toạ độ điểm ảnh không cần số thực kép; sai số nhỏ hơn nhiều một mức xám. Bước 6 nhanh $\times$\OptFourStage.
       \end{itemize}
     \end{column}
-    \begin{column}{0.48\textwidth}
-      \includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{nsys_v3_v4}\\
-      {\scriptsize Thời gian tính toán GPU, giảng đường 4K (Nsight)}
+    \begin{column}{0.54\textwidth}
+      \includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{stages_4k}\\
+      {\scriptsize Thời gian từng bước của V1--V7, ảnh 4K}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Khi tính toán đã nhanh: V5--V7}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}Xl@{}}
+    \toprule
+    & Phần lớn nhất của bản trước & Cách làm & Kết quả\\
+    \midrule
+    V5 & Cấp phát bộ nhớ, chuẩn bị ảnh kết quả mỗi lần chạy (\OptFiveShare\% E2E 4K) & Cấp phát một lần rồi dùng lại; chép kết quả vào bộ nhớ ghim & 4K: \OptFiveBefore\,$\to$\,\good{\OptFiveAfter}\,ms\\
+    V6 & Mô tả điểm 1 luồng/điểm, GPU thiếu việc (\TopFiveSmall\ \TopFiveSmallPct\%, 720p) & Một warp (32 luồng) mô tả một điểm & 720p, bước 3: \OptSixBefore\,$\to$\,\OptSixAfter\,ms\\
+    V7 & Chọn phép biến đổi bằng 1 luồng (\TopSixSmall\ \TopSixSmallPct\%, 720p) & Warp chấm giả thuyết, block chọn và tinh chỉnh & 720p, bước 5: \OptSevenBefore\,$\to$\,\OptSevenAfter\,ms\\
+    \bottomrule
+  \end{tabularx}
+  \vspace{3mm}
+
+  {\footnotesize E2E nhanh thêm: V5 $\times$\OptFivePrev\ (4K), V6 $\times$\OptSixPrev\ (720p), V7 $\times$\OptSevenPrev\ (720p). V5, V6 cho ảnh giống bản trước \good{từng byte}.}
+\end{frame}
+
+\begin{frame}{V5: cấp phát một lần, dùng lại}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}\small
+        \item V4 mỗi lần chạy cấp phát và giải phóng bộ nhớ GPU hơn 100 lần, tạo mới ảnh kết quả phía CPU rồi mới chép về.
+        \item V5 giữ một \alert{vùng nhớ chung} trên GPU (cấp phát bằng cách dời con trỏ) và bộ đệm kết quả \alert{ghim} (\texttt{cudaMallocHost}).
+        \item Bộ nhớ ghim cho GPU chép thẳng (DMA), không qua vùng đệm trung gian.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \begin{block}{Ảnh 4K, V5}
+        Lần chạy đầu: \alert{\VfiveCold\,ms} (phải cấp phát)\\[1mm]
+        Các lần sau: \good{\VfiveWarm\,ms}
+      \end{block}
+      \vspace{2mm}
+      {\small Có lợi khi ghép \alert{nhiều cặp liên tiếp}; số đo báo cáo là các lần sau lần chạy khởi động, như đề yêu cầu.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{V6, V7: ảnh nhỏ cần chia việc theo warp}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}\small
+        \item Bước 3 và 5 có số việc cố định (2\,000 điểm, 2\,000 giả thuyết) nên \alert{nổi lên ở 720p}.
+        \item V6: 32 luồng chia nhau 256 phép so sánh; \texttt{\_\_ballot\_sync} gom 32 kết quả thành một từ 32 bit.
+        \item V7: cộng theo cây cố định $\Rightarrow$ chạy lần nào cũng cùng kết quả.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{stages_720p}\\
+      {\scriptsize Thời gian từng bước của V1--V7, ảnh 720p}
     \end{column}
   \end{columns}
 \end{frame}

@@ -4,24 +4,26 @@
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
       \textbf{Bài học}
-      \begin{itemize}\small
-        \item \textbf{Đo trước rồi mới tối ưu.} V3 đúng kỹ thuật nhưng nhắm vào bước chỉ chiếm \OptThreeFrac\% thời gian.
+      \begin{itemize}\footnotesize
+        \item \textbf{Đo trước rồi mới tối ưu.} Mỗi bản nhắm phần lớn nhất của bản trước; tối ưu phần nhỏ thì toàn bộ gần như không đổi (định luật Amdahl).
         \item \textbf{Số thực kép là cái bẫy} trên GPU phổ thông.
+        \item \textbf{Khi tính toán đã nhanh}, cấp phát và chép dữ liệu thành phần chính.
         \item \textbf{So sánh chặt với V0} giúp tối ưu mạnh tay mà vẫn đúng.
       \end{itemize}
     \end{column}
     \begin{column}{0.48\textwidth}
       \textbf{Hạn chế và hướng tiếp theo}
-      \begin{itemize}\small
-        \item Ảnh từ panorama điện thoại gần như chỉ dịch ngang.
-        \item Ảnh 4K là ảnh phóng.
-        \item Sau V5 thời gian chủ yếu ở cấp phát, chép bộ nhớ: dùng lại bộ nhớ, xử lý hai ảnh song song.
+      \begin{itemize}\footnotesize
+        \item Ảnh panorama điện thoại đã bị uốn trụ; ảnh 4K của cặp chuẩn là ảnh phóng.
+        \item Trộn ảnh không bù sáng, không loại người đi qua.
+        \item Ghim bộ nhớ cho ảnh vào; mỗi ảnh một CUDA stream để chạy song song bước 1--3.
+        \item Làm mờ bằng shared memory (có ở bước 1, 2, 3).
       \end{itemize}
     \end{column}
   \end{columns}
-  \vspace{4mm}
+  \vspace{3mm}
   \begin{center}
-    \Large V0 $\to$ V5 ở 4K: \good{nhanh hơn \BestSpeedupFourK~lần}
+    \Large V0 $\to$ V7 ở 4K: \good{nhanh hơn \BestSpeedupFourK~lần}
   \end{center}
 \end{frame}
 
@@ -29,11 +31,11 @@
   \footnotesize
   \begin{itemize}
     \item Rublee et al., \emph{ORB}, ICCV 2011; Rosten \& Drummond, \emph{FAST}, ECCV 2006; Lowe, IJCV 2004.
-    \item Hartley \& Zisserman, \emph{Multiple View Geometry}, 2004; Fischler \& Bolles, \emph{RANSAC}, 1981.
-    \item Szeliski, \emph{Computer Vision: Algorithms and Applications}, 2022; NVIDIA CUDA Guide, Nsight Systems.
+    \item Hartley \& Zisserman, \emph{Multiple View Geometry}, 2004; Fischler \& Bolles, \emph{RANSAC}, 1981; Golub \& Van Loan, \emph{Matrix Computations}, 2013.
+    \item Szeliski, \emph{Computer Vision: Algorithms and Applications}, 2022; NVIDIA CUDA Guide, CCCL/Thrust, Nsight Systems.
   \end{itemize}
   \vspace{1mm}
-  \textbf{Công cụ AI:} OpenAI Codex và Anthropic Claude hỗ trợ viết code, kiểm thử, notebook và slide. Mọi số liệu và hình ảnh lấy từ lần chạy code đã nộp.
+  \textbf{Công cụ AI:} OpenAI Codex và Anthropic Claude hỗ trợ viết code, kiểm thử, notebook và slide. Mọi số liệu và hình ảnh lấy từ notebook đã chạy (\texttt{Group09\_Final.ipynb}).
 
   \vspace{8mm}
   \begin{center}

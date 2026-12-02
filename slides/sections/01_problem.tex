@@ -6,12 +6,13 @@
       \begin{itemize}
         \item Ghép \alert{hai ảnh chụp chồng lấp} thành một ảnh rộng.
         \item Viết lại toàn bộ trên \alert{GPU (CUDA)} để chạy nhanh.
-        \item Kết quả phải \alert{giống bản chạy CPU}.
+        \item Kết quả phải \alert{giống bản chạy CPU} (V0).
+        \item Một chương trình, chọn bản bằng \texttt{-{}-version 0..7}.
       \end{itemize}
     \end{column}
     \begin{column}{0.52\textwidth}
       \includegraphics[width=\linewidth]{pano_river}\\[2pt]
-      {\scriptsize Kết quả: bờ sông, ảnh 1080p}
+      {\scriptsize Kết quả V7: bờ sông, ảnh 1080p}
     \end{column}
   \end{columns}
 \end{frame}
@@ -20,7 +21,7 @@
   \centering
   \begin{tikzpicture}[node distance=2.5mm, box/.style={draw=mDarkTeal, fill=mDarkTeal!8, rounded corners,
       minimum width=19mm, minimum height=12mm, align=center, font=\footnotesize}, >={Stealth}]
-    \node[box] (p1) {1\\Ảnh xám};
+    \node[box] (p1) {1\\Ảnh xám\\+ làm mờ};
     \node[box, right=of p1] (p2) {2\\Tìm\\điểm góc};
     \node[box, right=of p2] (p3) {3\\Mô tả\\điểm};
     \node[box, right=of p3, fill=accent!10, draw=accent] (p4) {4\\Ghép cặp\\điểm};
@@ -33,38 +34,40 @@
       node[midway, below=5pt, font=\small] {cần cả hai ảnh};
   \end{tikzpicture}
 
-  \vspace{7mm}
+  \vspace{6mm}
   \begin{itemize}\small
-    \item Mỗi điểm ảnh, mỗi điểm góc được xử lý độc lập: \alert{rất hợp với GPU}.
+    \item Bước 1, 2, 6 làm theo \alert{từng điểm ảnh}: càng ảnh lớn càng nhiều việc song song.
+    \item Bước 3, 4, 5 làm theo \alert{điểm góc / giả thuyết}: tối đa 2\,000 điểm, 2\,000 giả thuyết, gần như không đổi theo cỡ ảnh.
     \item Mô tả điểm dạng 256 bit nên so khớp nhanh; RANSAC chịu được cặp ghép sai.
   \end{itemize}
 \end{frame}
 
 \begin{frame}{Dữ liệu: 3 địa điểm tự chụp + 1 cặp khó}
   \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
+    \begin{column}{0.46\textwidth}
       \small
       \begin{tabular}{@{}ll@{}}
         \toprule
         Cặp ảnh & Loại\\
         \midrule
-        Giảng đường & Chuẩn\\
-        Toà nhà & Chuẩn\\
-        Bờ sông & Chuẩn\\
-        Mặt tiền giảng đường & \alert{Khó}\\
+        Tòa F, ĐH KHTN & Chuẩn\\
+        VNG Campus & Chuẩn\\
+        Cầu Phú Mỹ & Chuẩn\\
+        KTX khu B, ban đêm & \alert{Khó}\\
         \bottomrule
       \end{tabular}
       \vspace{3mm}
       \begin{itemize}\small
         \item Mỗi cặp chạy ở 3 cỡ: 720p, 1080p, 4K.
-        \item Ảnh gốc nhỏ hơn 4K nên cỡ 4K là ảnh phóng.
+        \item Ảnh gốc ba cặp chuẩn nhỏ hơn 4K nên cỡ 4K là ảnh phóng.
       \end{itemize}
     \end{column}
-    \begin{column}{0.5\textwidth}
+    \begin{column}{0.52\textwidth}
       \centering
-      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_school}\\[3pt]
-      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_building}\\[3pt]
-      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_river}
+      \includegraphics[width=\linewidth,height=0.17\textheight,keepaspectratio]{input_school}\\[2pt]
+      \includegraphics[width=\linewidth,height=0.17\textheight,keepaspectratio]{input_building}\\[2pt]
+      \includegraphics[width=\linewidth,height=0.17\textheight,keepaspectratio]{input_river}\\[2pt]
+      \includegraphics[width=\linewidth,height=0.17\textheight,keepaspectratio]{input_night}
     \end{column}
   \end{columns}
 \end{frame}
@@ -74,14 +77,16 @@
     \begin{column}{0.55\textwidth}
       \begin{itemize}
         \item Mỗi bản GPU được so với bản CPU (V0) trên cùng ảnh.
-        \item So từng bước: điểm góc, cặp ghép, phép biến đổi, ảnh kết quả.
-        \item Ảnh kết quả lệch tối đa \alert{1 mức xám}.
+        \item So từng bước: ảnh xám, điểm góc, mô tả, cặp ghép, phép biến đổi, ảnh kết quả.
+        \item Ảnh tổng hợp có phép biến đổi biết trước: sai số dưới 6 điểm ảnh.
+        \item Ảnh kết quả lệch tối đa \alert{\MaxMae\ mức xám}.
       \end{itemize}
     \end{column}
     \begin{column}{0.4\textwidth}
-      \begin{block}{Kết quả}
+      \begin{block}{V1--V7 so với V0}
         \centering
-        \Large \good{\CorrectPass/\CorrectTotal} lần so sánh đạt
+        \Large \good{\CorrectRealPass/\CorrectReal}\normalsize\ lần so trên ảnh thật\\[2mm]
+        \Large \good{\CorrectSyntheticPass/\CorrectSynthetic}\normalsize\ lần so trên ảnh tổng hợp
       \end{block}
     \end{column}
   \end{columns}
