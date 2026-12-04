@@ -1,22 +1,14 @@
-# Kế hoạch & Kịch bản Video Final Project – Group 09 (CSC14120)
+# Bộ kịch bản thuyết trình & demo — Nhóm 09 (`CUDA Image Stitching`)
 
-Thư mục này chứa toàn bộ kế hoạch quay, kịch bản lời thoại theo từng phần, runbook demo, checklist ghi hình và phụ lục phản biện cho video báo cáo cuối kỳ (**24 phút 30 giây**, YouTube Unlisted).
+Thư mục này gom toàn bộ phần trình bày thành **2 file kịch bản chính** (tổng ~24 phút 30 giây, đồng bộ với bản [slides/](../slides/) tại commit `7026ec0` và notebook [Group09_Final.ipynb](../Group09_Final.ipynb) tại tag `v-final @ 5b5be0c` / commit `445b082`), kèm 1 file phụ lục hỏi đáp.
 
-> **Hình thức trình bày đã chốt:**
-> * **Part 1** (`00:00–04:45`): Trình bày bằng **Slide** tổng quan bài toán, dataset và phương pháp.
-> * **Parts 2–4** (`04:45–24:30`): Demo chạy trực tiếp trên **Google Colab** và trình bày phân tích kết quả, tối ưu, failure case & tổng kết trực tiếp trên **`Group09_Final.ipynb`** (mỗi cảnh đều kèm vị trí cell / mục cần cuộn tới).
-> * **Trạng thái phân công:** Vẫn tách theo từng Phần (`Part 1`–`Part 4`) và để trống người nói (`[TBD]`) để nhóm tự phân chia linh hoạt trước khi thu âm.
+| File | Phạm vi | Thời lượng | Hình thức trình bày |
+| :--- | :--- | :---: | :--- |
+| [01_script_part1_slides.md](01_script_part1_slides.md) | **Phần 1** — Mở đầu, Bài toán, Pipeline P1–P6, Tổng quan V0–V7 & Dữ liệu | `00:00–04:45` | Chiếu **4 slide đầu** của bộ slide Beamer ([slides/main.tex](../slides/main.tex)) |
+| [02_script_parts2_3_4_notebook.md](02_script_parts2_3_4_notebook.md) | **Phần 2, 3, 4** — Khởi tạo Colab, Kiểm chứng, Kết quả hiệu năng V0→V7, Hạn chế & Tổng kết | `04:45–24:30` | Bấm **Play ▶ từng cell theo thứ tự** trên Google Colab ([Group09_Final.ipynb](../Group09_Final.ipynb)), **không dùng Terminal, không Run all, không thêm lệnh** |
+| [03_oral_defense_appendix.md](03_oral_defense_appendix.md) | **Phụ lục hỏi đáp (Q&A)** — Trả lời phản biện hội đồng | Tham khảo khi hỏi đáp | Dùng khi giảng viên đặt câu hỏi cuối buổi |
 
-## Danh sách tài liệu
-
-| File | Nội dung |
-|---|---|
-| `script_parts_2_3_4_colab_notebook.md` | **File gộp duy nhất cho quay Parts 2–4 trên Colab + Notebook:** checklist nhanh, bản đồ cuộn cell, toàn bộ lệnh copy-paste Live Demo & lời thoại Scenes 6–24 (`04:45–24:30`). |
-| `00_master_video_script.md` | Kịch bản tổng thể 24 Scenes (`00:00–24:30`), đầy đủ lời thoại, hành động màn hình, nguồn chứng minh & câu chuyển tiếp. |
-| `01_part_1_problem_overview.md` | Kịch bản riêng **Part 1** (`00:00–04:45`, Scenes 1–5): Problem Overview & Approach. |
-| `02_part_2_live_demonstration.md` | Kịch bản riêng **Part 2** (`04:45–12:15`, Scenes 6–12): Live Demonstration trên Colab T4. |
-| `03_part_3_performance_analysis.md` | Kịch bản riêng **Part 3** (`12:15–19:30`, Scenes 13–18): Correctness, Benchmark, Nsight Profiling & Scalability. |
-| `04_part_4_optimizations_lessons.md` | Kịch bản riêng **Part 4** (`19:30–24:30`, Scenes 19–24): V2–V7, Failure Case `night_challenging`, Lessons Learned & Future Work. |
-| `05_live_demo_runbook.md` | Runbook lệnh build/chạy đã kiểm chứng (`river_standard/medium`) kèm phương án fallback. |
-| `06_rehearsal_recording_checklist.md` | Checklist kỹ thuật trước khi bấm Record & bảng tự kiểm chất lượng kịch bản. |
-| `07_oral_defense_appendix.md` | 12 câu hỏi phản biện dự kiến từ giảng viên & gợi ý trả lời dựa trên bằng chứng code/notebook. |
+## Quy ước thuyết trình
+- **Đại diện trình bày:** Xưng hô thống nhất là **`em`**, mở đầu và kết thúc có câu đại diện cho **Nhóm 09**.
+- **Chuẩn bị trước khi quay Phần 2–4:** Chỉ cần mở sẵn file [Group09_Final.ipynb](../Group09_Final.ipynb) trên Google Colab (chọn GPU **T4**), không cần tải thêm mã nguồn hay ảnh thủ công vì cell thiết lập đầu tiên sẽ tự tải repo và dữ liệu.
+- **Lưu ý khi quay cell đo CPU (`V0`):** Cell đo V0 trên GPU/CPU Colab mất khoảng `6–7 phút` thực tế cho CPU (đặc biệt ảnh 4K `8642.15 ms × 10 lượt`); giữ nguyên vài giây đầu khi chạy để làm bằng chứng rồi cắt phần chờ trong hậu kỳ.
