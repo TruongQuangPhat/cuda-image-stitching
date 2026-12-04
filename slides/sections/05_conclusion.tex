@@ -1,13 +1,14 @@
 % Slide 16–17: kết luận và cảm ơn.
 
-% Người trình bày: Phát — 0:30
-\begin{frame}{Kết luận}
-  \vspace*{0.9cm}% bù phần thanh tiêu đề để danh sách nằm giữa vùng nội dung
-  \begin{enumerate}\large
+% Người trình bày: Phát — 0:35
+\begin{frame}[t]{Kết luận}
+  \vspace{0.3cm}
+  \begin{enumerate}\normalsize
     \setlength{\itemsep}{0.7em}
-    \item Tối ưu theo profiling: mỗi bản nhắm bottleneck đo được.
-    \item FP64 đắt trên T4: P2 \num{×3.4}, P6 \num{×15.5} ở 4K.
-    \item Kernel tuần tự và chi phí ngoài kernel cần đo riêng.
+    \item \textbf{Kết quả:} ảnh 4K giảm từ 8642.15~ms xuống \num{40.35~ms (×214.2)} trên T4.
+    \item \textbf{Tính đúng:} V1–V7 cho cùng keypoint và match như V0, H lệch $\le$ 1~px.
+    \item \textbf{Hiệu quả nhất:} bỏ FP64 (P6 ×15.5) và cắt chi phí cấp phát (×9.1).
+    \item \textbf{Giới hạn:} ảnh thiếu sáng làm H suy biến; ở 4K transfer chiếm 35.8\% E2E.
   \end{enumerate}
 \end{frame}
 

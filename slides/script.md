@@ -1,6 +1,6 @@
 # Kịch bản thuyết trình — Nhóm 09, CSC14120
 
-Slide: `slides/Group09_Slides.pdf` (17 slide). Tổng thời lượng mục tiêu 9:50, sau đó 5 phút hỏi đáp.
+Slide: `slides/Group09_Slides.pdf` (18 slide). Tổng thời lượng mục tiêu 10:00, sau đó 5 phút hỏi đáp.
 Mọi số trong lời nói lấy từ output cell của `Group09_Final.ipynb` (Tesla T4, 1 warm-up + 10 lượt đo mỗi cấu hình) hoặc từ `output/final/`.
 
 ## Slide 1 — Trang bìa
@@ -11,15 +11,15 @@ Kính chào thầy và các bạn. Nhóm 09 trình bày đề tài ghép ảnh p
 
 ## Slide 2 — Bài toán và pipeline
 
-**Người nói:** Phước · **Thời lượng:** 0:45
+**Người nói:** Phước · **Thời lượng:** 0:40
 
-Bài toán nhận hai ảnh có vùng chồng lấp và tạo một panorama; ảnh B được warp vào hệ toạ độ của ảnh A. Pipeline gồm sáu stage. P1 chuyển ảnh sang mức xám và làm mờ. P2 tìm keypoint bằng FAST-9 và xếp hạng bằng Harris. P3 tạo descriptor rBRIEF 256 bit. Ba stage đầu chạy riêng cho từng ảnh. P4 ghép descriptor bằng khoảng cách Hamming với hai láng giềng gần nhất. P5 ước lượng homography bằng DLT trong RANSAC. P6 warp ảnh B và trộn feather để tạo panorama.
+Bài toán nhận hai ảnh có vùng chồng lấp và tạo một panorama; ảnh B được warp vào hệ toạ độ của ảnh A. Pipeline gồm sáu stage. P1 chuyển ảnh sang mức xám và làm mờ. P2 tìm keypoint bằng FAST-9 và xếp hạng bằng Harris. P3 tạo descriptor rBRIEF 256 bit; ba stage đầu chạy riêng cho từng ảnh. P4 ghép descriptor bằng khoảng cách Hamming. P5 ước lượng homography bằng DLT trong RANSAC. P6 warp ảnh B và trộn feather.
 
 ## Slide 3 — Các phiên bản
 
-**Người nói:** Phước · **Thời lượng:** 0:35
+**Người nói:** Phước · **Thời lượng:** 0:20
 
-V0 chạy tuần tự trên một luồng CPU và là mẫu số của mọi speedup. V1 đưa cả sáu stage lên GPU bằng kernel cơ bản. Từ V2 đến V7, mỗi bản giữ mọi tối ưu của bản trước và thêm đúng một ý. Thứ tự các bản không chọn trước: Nsight Systems chỉ ra thành phần lớn nhất của bản trước, và bản kế tiếp nhắm vào thành phần đó. Cột cuối là stage chịu ảnh hưởng của từng tối ưu.
+V0 chạy tuần tự trên CPU và là mẫu số của mọi speedup; V1 đưa sáu stage lên GPU. Từ V2 đến V7, mỗi bản thêm đúng một ý, nhắm vào thành phần lớn nhất mà Nsight đo được ở bản trước. Cột cuối là stage chịu ảnh hưởng.
 
 ## Slide 4 — Dữ liệu
 
@@ -77,29 +77,35 @@ Sau V6, kernel chọn model trên một thread chiếm 19.5% thời gian kernel 
 
 ## Slide 13 — Tổng hợp hiệu năng
 
-**Người nói:** Phúc · **Thời lượng:** 0:45
+**Người nói:** Phúc · **Thời lượng:** 0:40
 
-Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản nhanh nhất ở mỗi mức. Ở 720p, V6 nhanh nhất với 15.11 ms, tức ×71.0. Ở 1080p, V7 đạt 15.46 ms, tức ×145.4. Ở 4K, V7 đạt 40.35 ms, tức ×214.2 so với V0. Ở 720p, V7 đạt 16.19 ms, tức ×66.3, tương đương V6; chênh lệch nằm ở P2 đến P4, các stage V7 không sửa. Ở 4K, transfer chiếm 35.8% E2E của V7, riêng H2D ảnh đầu vào là 27.1%; đây là giới hạn tiếp theo.
+Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản nhanh nhất ở mỗi mức. Ở 720p, V6 nhanh nhất với 15.11 ms, tức ×71.0. Ở 1080p, V7 đạt 15.46 ms, tức ×145.4. Ở 4K, V7 đạt 40.35 ms, tức ×214.2 so với V0. Ở 720p, V7 đạt 16.19 ms, tương đương V6; chênh lệch nằm ở P2 đến P4, các stage V7 không sửa.
 
-## Slide 14 — Kết quả ghép
-
-**Người nói:** Phước · **Thời lượng:** 0:30
-
-Đây là panorama của V7 ở 1080p cho ba cặp chuẩn: tòa F, VNG Campus và cầu Phú Mỹ. Các panorama khớp V0: cùng homography trong ngưỡng 1 px, cùng kích thước canvas, và MAE lớn nhất chỉ 0.003293 mức xám. Vùng đen quanh panorama là phần canvas không có pixel nguồn sau khi warp ảnh B.
-
-## Slide 15 — Failure case: cặp challenge
+## Slide 14 — Pipeline trên một cặp ảnh
 
 **Người nói:** Phúc · **Thời lượng:** 0:40
 
-Cặp challenge chụp trong điều kiện thiếu sáng; ảnh trên slide được tăng sáng bốn lần chỉ để hiển thị. Nguyên nhân: ảnh tối và ít cạnh, nên số keypoint chỉ đạt 2.7 đến 12.3% quota 2.000, trong khi cặp chuẩn đạt đủ quota. Hệ quả: inlier tập trung trong vùng nhỏ, chỉ phủ 2.7 đến 5.3% ảnh, so với 14.4 đến 33.6% ở cặp chuẩn. Homography ước lượng từ vùng nhỏ như vậy bị suy biến, và V0 đến V7 cùng từ chối H thay vì xuất panorama sai.
+Tăng tốc như vậy nhưng kết quả ghép không đổi. Đây là cặp tòa F ở 1080p. Chấm xanh là keypoint: P2 giữ đủ 2.000 điểm trên mỗi ảnh. Vòng cam là keypoint có match: sau ratio test và kiểm tra tương hỗ còn 107 cặp. Dấu × hồng là inlier RANSAC giữ lại: 43 cặp, tức 40.2% số match; các đường xanh lục nối một mẫu cặp inlier, và từ đó P6 tạo panorama 3329 × 1284. V1 đến V7 chỉ đổi cách chia việc cho GPU, nên so với V0 cho cùng keypoint và match, H lệch không quá 1 px và MAE không quá 0.003293.
 
-## Slide 16 — Kết luận
+## Slide 15 — Kết quả ghép
 
-**Người nói:** Phát · **Thời lượng:** 0:30
+**Người nói:** Phước · **Thời lượng:** 0:20
 
-Nhóm rút ra ba bài học. Thứ nhất, tối ưu theo profiling: mỗi bản nhắm vào bottleneck đo được ở bản trước. Thứ hai, FP64 đắt trên T4: chuyển Harris sang int32 và render sang FP32 cho P2 ×3.4 và P6 ×15.5 ở 4K. Thứ ba, kernel tuần tự và chi phí ngoài kernel như cấp phát, transfer cần được đo riêng. Hướng tiếp theo là input pinned và hai stream cho P1 đến P3.
+Đây là panorama của V7 ở 1080p cho ba cặp chuẩn: tòa F, VNG Campus và cầu Phú Mỹ. Cả ba khớp V0, MAE lớn nhất chỉ 0.003293 mức xám.
 
-## Slide 17 — Cảm ơn
+## Slide 16 — Failure case: cặp challenge
+
+**Người nói:** Phúc · **Thời lượng:** 0:40
+
+Cặp challenge chụp trong điều kiện thiếu sáng; ảnh trên slide được tăng sáng bốn lần chỉ để hiển thị. So với cặp tòa F ở slide 14, khác biệt nằm ngay từ keypoint: ảnh tối và ít cạnh nên chỉ đạt 2.7 đến 12.3% quota 2.000. Ở 1080p chỉ còn 5 inlier, phủ 2.7% ảnh A, trong khi cặp tòa F có 43 inlier phủ 29.8%; các cặp chuẩn phủ 14.4 đến 33.6%. Homography ước lượng từ vùng nhỏ như vậy bị suy biến, và V0 đến V7 cùng từ chối H thay vì xuất panorama sai.
+
+## Slide 17 — Kết luận
+
+**Người nói:** Phát · **Thời lượng:** 0:35
+
+Kết luận gồm bốn ý. Kết quả: ảnh 4K giảm từ 8642.15 ms xuống 40.35 ms, tức ×214.2 trên T4. Tính đúng: V1 đến V7 cho cùng keypoint và match như V0, H lệch không quá 1 px. Hiệu quả nhất là bỏ FP64, P6 nhanh ×15.5, và cắt chi phí cấp phát, ×9.1. Giới hạn: ảnh thiếu sáng làm H suy biến, và ở 4K transfer chiếm 35.8% E2E. Nhóm rút ra ba bài học: tối ưu theo profiling, FP64 đắt trên T4, và phải đo cả chi phí ngoài kernel.
+
+## Slide 18 — Cảm ơn
 
 **Người nói:** Phát · **Thời lượng:** 0:05
 
@@ -109,7 +115,7 @@ Cảm ơn thầy và các bạn đã lắng nghe.
 
 | Người trình bày | Slide | Thời lượng |
 |---|---|---|
-| Huỳnh Tấn Phước | 1, 2, 3, 9, 10, 14 | 0:10 + 0:45 + 0:35 + 0:40 + 0:45 + 0:30 = 3:25 |
-| Châu Huỳnh Phúc | 4, 7, 8, 13, 15 | 0:30 + 0:40 + 0:40 + 0:45 + 0:40 = 3:15 |
-| Trương Quang Phát | 5, 6, 11, 12, 16, 17 | 0:35 + 0:35 + 0:40 + 0:45 + 0:30 + 0:05 = 3:10 |
-| **Tổng** | 17 slide | **9:50** |
+| Huỳnh Tấn Phước | 1, 2, 3, 9, 10, 15 | 0:10 + 0:40 + 0:20 + 0:40 + 0:45 + 0:20 = 2:55 |
+| Châu Huỳnh Phúc | 4, 7, 8, 13, 14, 16 | 0:30 + 0:40 + 0:40 + 0:40 + 0:40 + 0:40 = 3:50 |
+| Trương Quang Phát | 5, 6, 11, 12, 17, 18 | 0:35 + 0:35 + 0:40 + 0:45 + 0:35 + 0:05 = 3:15 |
+| **Tổng** | 18 slide | **10:00** |
