@@ -1,82 +1,86 @@
-# PART 4 SCRIPT – KEY OPTIMIZATIONS AND LESSONS LEARNED
+# PART 4 SCRIPT – KEY OPTIMIZATIONS AND LESSONS LEARNED (TRÌNH BÀY TRÊN `Group09_Final.ipynb`)
 **Khung giờ:** `19:30–24:30` (**5 phút 00 giây** — yêu cầu đề: 4–6 phút)  
+**Hình thức trình bày:** Trực tiếp cuộn qua **Mục `6.1–6.6`**, **Mục `8` (`Gallery & Failure case`)**, **Mục `9` (`Kết luận`)** và **Cell `[0]`** trong **`Group09_Final.ipynb`**  
 **Số cảnh:** Scenes 19–24 | **Người trình bày:** `[TBD – Chưa gán]`
 
 ---
 
 ## Scene 19: V2 and V3 (`19:30–20:30` | 1 phút)
-* **Visual / Screen:** Khung hình V2 & V3 — Trích đoạn code `compactCorners` + `ResponseOrder` (trái) và nhánh `integer_sums` trong `harrisNms` (phải) + số liệu P2 và Amdahl của V2, V3.
-* **Exact Action:** Chuyển sang khung hình V2 & V3. Highlight dòng `atomicAdd(count, 1)` và phép kiểm tra tràn số `4096 * 255^2` trong `harrisNms`.
-* **On-screen Text:**
-  * **V2 – Corner Compaction:** `compactCorners` (`atomicAdd`) → sort valid corners only | Deterministic (`a < b`) | 4K P2: `94.91 → 43.57 ms` (**×2.2**)
-  * **V3 – Harris `int32`:** `max |sum| = 4096 × 255² = 2.66e8 < INT32_MAX` | 4K P2: `43.57 → 13.37 ms` (**×3.3**), `Response Δ = 0`
+* **Vị trí Notebook / Cuộn tới:**
+  1. Bấm vào Mục lục trái Colab: **`### 6.1. V2 — Gom corner trước sort`** → lướt qua `(b) Ý tưởng` (**Cell `[19]`**), **`@title (c) Mã chính V2` (Cell `[21]`)** và **`@title (e) Tác động của compaction` (Cell `[25]`)**.
+  2. Cuộn tiếp xuống **`### 6.2. V3 — Harris tổng số nguyên`** → lướt qua `(b) Ý tưởng` (**Cell `[29]`**), **`@title (c) Mã chính V3` (Cell `[31]`)** và **`@title (e) Tác động của Harris số nguyên` (Cell `[35]`)**.
+* **Exact Action:** Tại Cell `[21]`, dùng chuột chỉ dòng `atomicAdd(count, 1)` trong `compactCorners()` và `a < b` trong `ResponseOrder`; rồi chỉ bảng Cell `[25]` (`4K: 91.39 → 43.55 ms, ×2.1`). Tiếp tục cuộn sang Cell `[31]` chỉ nhánh `integer_sums` (`int sxx, syy, sxy` và `scale = 4096.0 * 510.0 * 510.0`) rồi chỉ bảng Cell `[35]` (`43.55 → 12.96 ms, ×3.4`, `Response Δ = 0`).
+* **Highlight trên màn hình:** `6.1 V2`: `compactCorners` + `ResponseOrder` (`a < b`) → 4K P2 `×2.1` | `6.2 V3`: `integer_sums` (`4096 × 255² < INT32_MAX`) → 4K P2 `×3.4`, `Response Δ = 0`.
 * **Full Narration:**
-  > Mở đầu chuỗi tối ưu là **V2 và V3**, cùng nhắm vào P2. Ở **V1**, `thrust::sort` sắp xếp toàn bộ hàng triệu pixel mỗi octave dù đa số có response là `-FLT_MAX`. **V2** thêm kernel `compactCorners` dùng `atomicAdd` trên global counter `kept` để nén chỉ những pixel hợp lệ (`response != -FLT_MAX`) vào đầu mảng `indices`, D2H đúng 1 số nguyên `candidate_count` và chỉ sort đoạn rút gọn đó. Dù `atomicAdd` ghi theo thứ tự thread bất kỳ, comparator `ResponseOrder` phá vỡ hòa bằng chính chỉ số pixel `a < b`, nên đầu ra vẫn hoàn toàn tất định. Kết quả ở 4K: P2 giảm từ `94.91` xuống `43.57 ms` (**×2.2**), E2E tăng **×1.5**. Sang **V3**, để bỏ nghẽn FP64 trong `harrisNms`, vòng cộng 49 phần tử `double` được thay bằng `int32`: vì sai phân trung tâm nằm trong `[-255, +255]` và tổng trọng số 7×7 là `4096`, giá trị tuyệt đối lớn nhất của tổng chỉ là `4096 × 255² ≈ 2,66×10⁸`, nhỏ hơn gần 8 lần giới hạn `INT32_MAX` (`2,14×10⁹`) nên hoàn toàn không tràn số. Sau đó mới chia một lần cho `4096 × 510²`, giúp P2 ở 4K giảm thêm **×3.3** (xuống `13.37 ms`) mà `Response Δ` so với V0 vẫn bằng **0** tuyệt đối.
-* **Source / Evidence:** `src/cuda_stitching.cu:290-334`, `L677-686`; `Group09_Final.ipynb` Cells `[25]`, `[35]`, `[36]`.
-* **Transition:** Sau khi P2 được thu gọn hơn 7 lần, P6 và bộ nhớ trở thành tâm điểm của V4 và V5.
+  > Quay lên **Mục 6** để xem cơ chế từng bản tối ưu. Đầu tiên tại **Mục `6.1` (`V2`)**, ở V1 thì `thrust::sort` phải sắp xếp toàn bộ hàng triệu pixel mỗi octave dù phần lớn có response là `-FLT_MAX`. Trong **Cell `[21]`**, `compactCorners()` dùng `atomicAdd` trên biến đếm `kept` để chỉ nén những pixel hợp lệ (`response != -FLT_MAX`) vào đầu mảng `indices`, D2H đúng một số nguyên `candidate_count` và chỉ sort phần rút gọn đó. Để kết quả không phụ thuộc thứ tự chạy thread của `atomicAdd`, `ResponseOrder` dùng chính chỉ số pixel `a < b` để phá vỡ hòa nên đầu ra hoàn toàn tất định. Bảng **Cell `[25]`** cho thấy ở 4K, P2 giảm từ `91.39` xuống `43.55 ms` (**×2.1**).
+  >
+  > Cuộn tiếp xuống **Mục `6.2` (`V3`)**: để bỏ nghẽn FP64 trong `harrisNms`, nhánh `integer_sums` ở **Cell `[31]`** thay vòng cộng 49 phần tử `double` bằng `int32`. Vì hiệu hai byte nằm trong `[-255, +255]` và tổng trọng số 7×7 là `4096`, tổng lớn nhất chỉ là `4096 × 255² ≈ 2,66×10⁸`, nhỏ hơn gần 8 lần `INT32_MAX` nên chắc chắn không tràn số; cuối vòng mới chia một lần cho `4096 × 510²`. Kết quả ở **Cell `[35]`**: P2 tại 4K giảm thêm **×3.4** xuống `12.96 ms`, trong khi `Response Δ` so với V0 vẫn bằng **`0`**.
+* **Source / Evidence:** `Group09_Final.ipynb` Cells `[19]`, `[21]`, `[25]`, `[29]`, `[31]`, `[35]`; `src/cuda_stitching.cu:290-334`, `L677-686`.
+* **Transition:** Sau khi P2 giảm hơn 7 lần, nút thắt chuyển sang P6 và đường cấp phát bộ nhớ ở Mục 6.3 và 6.4.
 
 ---
 
 ## Scene 20: V4 and V5 (`20:30–21:15` | 45 giây)
-* **Visual / Screen:** Khung hình V4 & V5 — Trái: `renderFp32`/`sampleF` + P6 `24.03 → 1.65 ms` (×14.6). Phải: Sơ đồ `Workspace` (`Arena [ThrustScratch | Fixed Buffers]`, `panorama_`, `cudaMallocHost`) + bảng so `cudaMalloc` 116 → 0.4 lần.
-* **Exact Action:** Chuyển sang khung hình V4 & V5. Chỉ vào sơ đồ `Arena` và so sánh `alloc_path_ms` V4 (`32.51 ms`) vs V5 (`3.45 ms`).
-* **On-screen Text:**
-  * **V4 – FP32 Rendering:** `renderFp32()` & `sampleF()` | 4K P6: `24.03 → 1.65 ms` (**×14.6**), `MAE ≤ 0.0033`
-  * **V5 – Persistent Workspace:** `Arena` (256B align) + `ThrustScratch` + `panorama_` + `cudaMallocHost` | 4K `alloc_path`: `32.51 → 3.45 ms` (**×9.4**), `0` allocs in timed runs, **byte-identical to V4**
+* **Vị trí Notebook / Cuộn tới:**
+  1. Cuộn xuống **`### 6.3. V4 — Render FP32`** → **`@title (c) Mã chính V4` (Cell `[41]`)** và **`@title (e) Tác động của render FP32` (Cell `[45]`)**.
+  2. Cuộn tiếp xuống **`### 6.4. V5 — Workspace bền (arena, panorama, output pinned)`** → **`@title (c) Mã chính V5` (Cell `[51]`)**, **`(e) Tác động` (Cell `[55]`)** và đặc biệt bảng **`@title (e) Workspace bền: lượt đo, warm-up và phần tiết kiệm` (Cell `[57]`)**.
+* **Exact Action:** Tại Cell `[41]` & `[45]`, chỉ nhanh `renderFp32()`/`sampleF()` và con số P6 ở 4K `23.79 → 1.54 ms (×15.5)`. Sau đó cuộn xuống Cell `[51]` và **Cell `[57]`**, chỉ vào từng cột trong bảng `allocation_v5`: `E2E warm` (`71.23 → 45.45 ms`), `E2E cold` (`79.90 ms`), `host_output` (`20.23 → 8.037e-05 ms`), `d2h` (`9.366 → 3.449 ms`), và dòng Nsight `116.0 → 0.4 lần/lượt` (0 trong lượt đo).
+* **Highlight trên màn hình:** `6.3 V4`: `renderFp32()` / `sampleF()` → 4K P6 `×15.5`, `MAE ≤ 0.0033` | `6.4 V5`: `Arena` (256B) + `ThrustScratch` + `panorama_` + `cudaMallocHost` → 4K `alloc_path ×9.1`, `0` allocs trong lượt đo, **byte-identical V4**.
 * **Full Narration:**
-  > Ở **V4**, toàn bộ phép chiếu, nội suy bilinear và tính trọng số feather trong `renderFp32()` được chuyển sang **FP32** thay cho FP64. Vì sai số tọa độ FP32 nhỏ hơn nhiều so với 1 mức xám, P6 ở 4K giảm vọt từ `24.03` xuống **`1.65 ms` (×14.6)**, đổi lại độ lệch MAE trên ảnh thật chỉ tăng từ 0 lên tối đa **0.003293** mức xám (rất xa ngưỡng `1.0`). Khi kernel đã nhanh, ở V4 phần cấp phát và output phía host phình ra chiếm **43.6% E2E** ở 4K (`116` lần `cudaMalloc/Free` mỗi lượt). **V5** giải quyết triệt để bằng `Workspace` bền cấp phát 1 lần ở warm-up và tái dùng ở mọi lượt sau: một `Arena` căn 256 byte dùng bump-pointer chứa cả `ThrustScratch` (cấp cho `thrust::cuda::par`) lẫn các buffer cố định; một buffer `panorama_` thiết bị tái dùng theo kích thước lớn nhất; và một buffer **`cudaMallocHost` pinned output** để DMA chép thẳng D2H bằng `cudaMemcpyAsync`. Kết quả ở 4K: số lần cấp phát trong lượt đo giảm về **0**, `alloc_path_ms` giảm **×9.4** (`32.51 → 3.45 ms`), E2E warm tăng **×1.7** (cold `74.40 ms` vs warm `43.97 ms`), và output khớp **từng byte** với V4.
-* **Source / Evidence:** `src/cuda_stitching.cu:31-235`, `L617-651`, `L759-778`, `L856-865`; `Group09_Final.ipynb` Cells `[45]`, `[55]`, `[57]`.
-* **Transition:** Tiếp theo, nhóm giải quyết hai nút thắt ở ảnh nhỏ là V6 và V7.
+  > Xuống **Mục `6.3` (`V4`)**, ở **Cell `[41]`**, toàn bộ phép chiếu nghịch đảo, nội suy bilinear và trọng số feather trong `renderFp32()` và `sampleF()` được chuyển sang **FP32** thay cho FP64. Vì sai số tọa độ FP32 rất nhỏ so với 1 mức xám, bảng **Cell `[45]`** cho thấy P6 ở 4K giảm từ `23.79` xuống **`1.54 ms` (×15.5)**, đổi lại `image_mae` trên ảnh thật tối đa chỉ **`0.003293`**.
+  >
+  > Khi kernel đã gọn, ở V4 phần cấp phát và truyền dữ liệu ngoài kernel chiếm tới `44.3% E2E` ở 4K (`116` lần `cudaMalloc/Free` mỗi lượt). Kéo xuống **Mục `6.4` (`V5`)**, **Cell `[51]`** tổ chức một `Workspace` bền cấp phát 1 lần ở warm-up: một `Arena` căn 256 byte dùng chung cho `ThrustScratch` và buffer cố định, một buffer `panorama_` thiết bị tái dùng và bộ đệm host **`cudaMallocHost` pinned** để D2H bằng `cudaMemcpyAsync`. Bảng phân tích **Cell `[57]`** chứng minh rõ: ở 4K, `host_output` rơi từ `20.23 ms` về gần `0`, D2H giảm từ `9.37` xuống `3.45 ms`, số lần cấp phát trong lượt đo bằng **`0`**, và `E2E warm` giảm từ `71.23` xuống **`45.45 ms`** (đánh đổi lần gọi cold đầu tiên `79.90 ms`), trong khi kết quả giống V4 **từng byte**.
+* **Source / Evidence:** `Group09_Final.ipynb` Cells `[41]`, `[45]`, `[51]`, `[55]`, `[57]`; `src/cuda_stitching.cu:31-235`, `L617-651`, `L759-778`, `L856-865`.
+* **Transition:** Tiếp theo, ở hai mục cuối của Phần 6 (`6.5` và `6.6`), nhóm xử lý các kernel bị giới hạn song song ở ảnh nhỏ.
 
 ---
 
 ## Scene 21: V6 and V7 (`21:15–22:15` | 1 phút)
-* **Visual / Screen:** Khung hình V6 & V7 — Trái: sơ đồ `describeWarp` (1 warp/keypoint, 32 lanes → shuffle → ballot). Phải: sơ đồ `scoreWarps` (1 warp/hypothesis) + `selectRefineBlock<<<1,256>>>` (Shared Memory reductions + Thread 0 Jacobi).
-* **Exact Action:** Chuyển sang khung hình V6 & V7. Chỉ lần lượt bên trái (V6 song song nội bộ keypoint) rồi sang bên phải (V7 song song đánh giá/chọn RANSAC), khoanh hộp `Thread 0: Jacobi 9×9`.
-* **On-screen Text:**
-  * **V6 – 1 Warp / Keypoint (`describeWarp`):** Parallelism *inside* a keypoint (`500×128`) | `__shfl_down_sync`, `__shfl_sync`, 8× `__ballot_sync` | 720p P3: **×3.3**, **byte-identical to V5**
-  * **V7 – Cooperative P5:** `scoreWarps` (1 warp / hypothesis) + `selectRefineBlock<<<1,256>>>` (Shared Mem `blockReduce`, `__ballot_sync` inliers, parallel $A^T A$) | **Thread 0:** Jacobi 9×9 | P5: **×1.5** (720p), **×1.7** (1080p)
+* **Vị trí Notebook / Cuộn tới:**
+  1. Cuộn xuống **`### 6.5. V6 — Descriptor một warp mỗi keypoint`** → **`@title (c) Mã chính V6` (Cell `[63]`)** và **`@title (e) Tác động của descriptor theo warp` (Cell `[67]`)**.
+  2. Cuộn xuống **`### 6.6. V7 — P5 hợp tác (warp chấm, block chọn và refine)`** → **`@title (c) Mã chính V7` (Cell `[73]`)** và **`@title (e) Tác động của P5 hợp tác` (Cell `[77]`)**.
+* **Exact Action:** Tại Cell `[63]`, chỉ nhanh trong `describeWarp()` các lệnh `__shfl_down_sync`, `__shfl_sync` và `__ballot_sync`, rồi chỉ số liệu `720p: 5.97 → 1.56 ms (×3.8)` tại Cell `[67]`. Sau đó cuộn xuống Cell `[73]`, chỉ 3 khối chính: `scoreWarps()`, `selectRefineBlock<<<1,256>>>` (các biến `__shared__` + `blockReduce`), và nhấn mạnh dòng `if (!t) { solved = solveDlt(upper, norm, h); }` (Jacobi 9×9 giữ trên Thread 0), rồi chỉ `P5` giảm `×1.4` (1080p/4K) và `5.00 → 4.34 ms` (720p) tại Cell `[77]`.
+* **Highlight trên màn hình:** `6.5 V6`: `describeWarp` (1 warp/keypoint, `500×128`) → 720p P3 `×3.8`, **byte-identical V5** | `6.6 V7`: `scoreWarps` + `selectRefineBlock<<<1,256>>>` (Shared Mem, `__ballot_sync`, Thread 0 Jacobi 9×9) → P5 `×1.4` (1080p/4K), `5.00→4.34 ms` (720p).
 * **Full Narration:**
-  > Ở **V6** và **V7**, hai tối ưu nhắm vào các kernel bị chặn số lượng thread ở ảnh nhỏ nhưng có cách chia việc khác nhau rõ rệt: **V6** tăng song song **bên trong mỗi keypoint**, còn **V7** tăng song song trong **đánh giá và lựa chọn 2.000 mô hình RANSAC**. Cụ thể ở **V6 (`describeWarp`)**, thay vì 1 thread/keypoint (tối đa 2.000 threads), mỗi keypoint được giao cho **1 warp 32 lanes** (500 blocks × 128 threads): 31 lane đầu chia 31 cột tính moments `long long` rồi gộp bằng **`__shfl_down_sync`**, lane 0 tính `atan2f` và phát góc bằng **`__shfl_sync`**, sau đó 8 vòng mỗi vòng 32 lanes đánh giá song song 32 phép so sánh BRIEF và đóng gói thẳng bằng **`__ballot_sync`** — giúp P3 ở 720p tăng **×3.3** (`5.92 → 1.81 ms`) và giống V5 từng byte. Sang **V7**, để xóa nút thắt `selectModel<<<1,1>>>`, `hypotheses` chỉ fit DLT; kernel **`scoreWarps`** giao **1 warp (32 lanes) chấm mỗi hypothesis** nhảy stride trên danh sách match và gộp bằng `__shfl_down_sync`. Sau đó **`selectRefineBlock<<<1,256>>>`** dùng **Shared Memory** (`pick[256]`, `sum_d[256]`, `warp_total[8]`, `upper[45]`) thực hiện song song theo block: chọn `best` theo `better()`, gom inliers giữ thứ tự bằng `__ballot_sync` + `__popc`, và cộng dồn $A^T A$ bằng `blockReduce`. Riêng **Jacobi 9×9** nhỏ (`solveDlt`) và kiểm tra chấp nhận cuối cùng vẫn chạy **tuần tự trên Thread 0**, rồi cả block chấm lại model refit. Kết quả P5 tăng **×1.5** ở 720p và **×1.7** ở 1080p, đưa V7 đạt E2E **14.82 ms** và **15.14 ms**.
-* **Source / Evidence:** `src/cuda_stitching.cu:396-432`, `L479-608`, `L698`, `L809-813`; `Group09_Final.ipynb` Cells `[65]`, `[67]`, `[75]`, `[77]`, `[78]`.
-* **Transition:** Dù đạt tăng tốc tới 227×, pipeline này không phải lúc nào cũng thành công — hãy cùng phân tích thẳng thắn failure case và giới hạn của hệ thống.
+  > Ở **Mục `6.5` (`V6`, Cell `[63]`)**, vì mỗi ảnh có tối đa `2.000` keypoints, kernel cũ (1 thread/keypoint) bị thiếu luồng trầm trọng ở ảnh nhỏ. `describeWarp()` đảo chiến lược: giao **mỗi keypoint cho một warp 32 lanes** (500 blocks × 128 threads). 31 lane đầu chia nhau 31 cột patch để cộng moments `long long` rồi gộp bằng **`__shfl_down_sync`**, lane 0 tính góc và phát bằng **`__shfl_sync`**, sau đó 8 vòng mỗi vòng 32 lanes đánh giá song song 32 phép so sánh BRIEF và đóng gói thẳng bằng **`__ballot_sync`** — giúp P3 ở 720p tăng **×3.8** (`5.97 → 1.56 ms` ở **Cell `[67]`**) và giữ nguyên từng byte so với V5.
+  >
+  > Cuối cùng ở **Mục `6.6` (`V7`, Cell `[73]`)**, để bỏ nút thắt `selectModel<<<1,1>>>`, nhóm tách đánh giá và chọn lọc thành 2 bước hợp tác: **`scoreWarps`** giao **1 warp cho mỗi trong 2.000 hypothesis** chấm song song danh sách match; rồi **`selectRefineBlock<<<1,256>>>`** dùng **Shared Memory** để 256 thread cùng chọn `best`, gom inliers giữ thứ tự bằng `__ballot_sync` + `__popc`, và cộng dồn ma trận $A^T A$ bằng `blockReduce`. Riêng bước giải **Jacobi 9×9** (`solveDlt`) có kích thước cố định rất nhỏ nên được giữ lại **trên Thread 0** để tránh chi phí đồng bộ thừa và bảo toàn ổn định số. Như **Cell `[77]`** ghi nhận, P5 nhanh **×1.4** ở 1080p và 4K (và giảm từ `5.00` xuống `4.34 ms` ở 720p), đưa V7 xuống còn `15.46 ms` ở 1080p và `40.35 ms` ở 4K.
+* **Source / Evidence:** `Group09_Final.ipynb` Cells `[63]`, `[67]`, `[73]`, `[77]`, `[78]`; `src/cuda_stitching.cu:396-432`, `L479-608`, `L698`.
+* **Transition:** Dù tăng tốc hơn hai trăm lần, pipeline này không phải lúc nào cũng ghép được — hãy kéo xuống Mục 8 để phân tích ca thất bại thực tế.
 
 ---
 
 ## Scene 22: Failure Case and Limitations (`22:15–23:15` | 1 phút)
-* **Visual / Screen:** Khung hình Failure Case & Limitations — Hình thật `night_challenging` tăng sáng ×4 kèm vòng tròn keypoints, matches và dấu `×` inliers bị từ chối (Cell `[89]`) + bảng số liệu Cell `[88]`.
-* **Exact Action:** Chuyển sang khung hình Failure Case & Limitations. Chỉ vào vùng mặt đường tối không có điểm xanh nào, chỉ vào 5 điểm matches sai lạc giữa đèn/xe máy, và bảng thống kê `2.7–5.3% BBox`.
-* **On-screen Text:**
-  * **Failure Case: `night_challenging` (V0–V7 fail at P5):** Brightness `21–22/255` | Strong `|∇|`: `0.1–1.0%` | KPs: `54–247` | Matches: `5–9` | **Inliers: `5`** (`2.7–5.3%` area)
-  * **Takeaway:** GPU speedup cannot fix insufficient input features or cylindrical model mismatch
+* **Vị trí Notebook / Cuộn tới:**
+  1. Kéo xuống **`## 8. Ảnh trước và sau khi ghép`** → lướt nhanh qua gallery **Cell `[85]`** (chỉ 3 cặp standard thành công và bảng đối chứng ảnh một màu dừng ở P5).
+  2. Dừng lại tại **`### Failure case: night_challenging`** → bảng **Cell `[88]` (`@title So sánh bốn cặp và phân tán inlier`)** và hình **Cell `[89]` (`@title Ảnh đầu vào của cặp ban đêm và keypoints V0`)**.
+* **Exact Action:** Tại Cell `[88]`, chỉ hàng `night_challenging` với các con số `Độ sáng TB: 21–22/255`, `Gradient mạnh: 0.1–1.0%`, `Keypoints: 54–247`, `Matches: 5–9`, `Inliers: 5`, `BBox inlier: 2.7–5.3%`. Sau đó chỉ vào hình Cell `[89]` (tăng sáng ×4 để quan sát): rê chuột vào vùng mặt đường trống trơn không có chấm xanh và cụm điểm sai lạc quanh ánh đèn xe.
+* **Highlight trên màn hình:** `night_challenging` (V0–V7 cùng dừng ở P5): `Brightness 21–22/255` | `|∇|>10: 0.1–1.0%` | `KPs 54–247` | `Matches 5–9` | `Inliers 5` (`2.7–5.3%` diện tích ảnh A).
 * **Full Narration:**
-  > Đây là ca thất bại **`night_challenging`** — và cả V0 lẫn V1–V7 đều dừng lại ở P5 với cùng lý do: *Projective horizon intersects image B*. Phân tích định lượng cho thấy ba nguyên nhân kỹ thuật rõ ràng. Thứ nhất, ảnh quá tối (độ sáng trung bình chỉ **21–22/255**, pixel gradient mạnh chỉ **0.1–1.0%**), khiến FAST ngưỡng cố định 20 chỉ tìm được **54–247 keypoints** (2.7–12.3% quota) và bỏ trống toàn bộ mặt đường. Thứ hai, vạch kẻ đường và dãy đèn lặp lại gây nhập nhằng descriptor: sau ratio test và cross-check chỉ còn **5–9 matches**, phần lớn là match sai. Thứ ba, hai ảnh cắt từ hai lần quét panorama chiếu trụ khác hướng nên vạch đường cong ngược nhau; 5 inliers tìm được chỉ co cụm trong **2.7–5.3% diện tích ảnh A**, không ràng buộc được toàn cảnh nên H suy biến. Điều này chứng minh bài học học thuật quan trọng: **tăng tốc GPU không thể khắc phục dữ liệu đầu vào thiếu thông tin hoặc mô hình Homography phẳng không phù hợp với phép chiếu trụ**. Ngoài ra, hệ thống hiện tại cũng chưa bù sáng hay xử lý vật chuyển động (như bóng người mờ ở `building_standard`), và ảnh 4K standard là ảnh phóng LANCZOS.
-* **Source / Evidence:** `Group09_Final.ipynb` Cells `[86]`, `[88]`–`[91]`, `[94]`.
-* **Transition:** Từ toàn bộ quá trình thiết kế, đo đạc và phân tích lỗi, nhóm đã rút ra những bài học và định hướng nào tiếp theo?
+  > Kéo xuống **Mục 8 (`Ảnh trước và sau khi ghép`)**, trên bảng **Cell `[85]`**, ba cặp standard đều ghép đẹp ở mọi cỡ, còn ca kiểm thử ảnh một màu bị cả 8 bản từ chối trước khi warp. Ngay bên dưới tại tiểu mục **`Failure case: night_challenging`** (**Cells `[88]–[89]`**), cả V0 lẫn V1–V7 đều thất bại ở P5 với cùng thông báo: *Projective horizon intersects image B*. Số liệu ở **Cell `[88]`** và ảnh trực quan ở **Cell `[89]`** chỉ rõ ba nguyên nhân gốc: thứ nhất, ảnh quá tối (độ sáng trung bình chỉ `21–22/255`, pixel gradient mạnh chỉ `0.1–1.0%`) khiến FAST ngưỡng 20 chỉ bắt được `54–247 keypoints` và bỏ trống hoàn toàn mặt đường; thứ hai, đèn và vạch kẻ đường lặp lại làm sau ratio test và cross-check chỉ còn `5–9 matches` nhiều nhiễu; thứ ba, hai ảnh từ hai lần quét chiếu trụ khác hướng nên không tồn tại một Homography phẳng chung, 5 inliers bị co cụm trong chỉ **`2.7–5.3%`** diện tích ảnh A làm ma trận $H$ suy biến. Điều này chứng minh một giới hạn căn bản: **tăng tốc GPU không thể bù đắp dữ liệu thiếu đặc trưng hoặc sai lệch mô hình hình học**.
+* **Source / Evidence:** `Group09_Final.ipynb` Cells `[85]`, `[86]`, `[88]`–`[91]`.
+* **Transition:** Từ toàn bộ hành trình phát triển và phân tích giới hạn đó, hãy kéo xuống Mục 9 để tổng kết bài học và hướng tiếp theo.
 
 ---
 
 ## Scene 23: Lessons Learned and Future Work (`23:15–24:00` | 45 giây)
-* **Visual / Screen:** Khung hình Lessons Learned & Future Work — 2 cột rõ ràng: cột trái **Lessons Learned** (đã chứng minh), cột phải **Future Work** (chưa triển khai, kèm số đo nền từ Cell `[95]`).
-* **Exact Action:** Chuyển sang khung hình Lessons Learned & Future Work. Nhấn mạnh ranh giới rõ ràng giữa bài học từ kết quả đã làm và các đề xuất hướng phát triển tương lai.
-* **On-screen Text:**
-  * **Lessons Learned:** 1. Profile first | 2. Memory/alloc matters | 3. Thread/Warp/Block mapping | 4. Guard precision & correctness | 5. E2E ≠ Kernel time
-  * **Future Work *(Not yet implemented)*:** Pinned H2D (`11.48 ms` 4K) | Shared-mem `blur` (`20.8%`) | 2 CUDA Streams A & B (P1–P3 `49.1%`) | Parallel `countFeatures` | Adaptive/cylindrical model
+* **Vị trí Notebook / Cuộn tới:** Kéo xuống **`## 9. Kết luận`** → đọc và chỉ lần lượt **Cell `[92]`**, **Cell `[93]` (`@title Số liệu cho bài học`)**, **Cell `[94]` (`**Hạn chế.**`)** và **Cell `[95]` (`@title Số liệu cho hướng tiếp theo`)**.
+* **Exact Action:** Chỉ vào danh sách 4 gạch đầu dòng `Bài học` (Cell `[92]`), lướt qua các con số đối chứng tại Cell `[93]`, rồi dừng tại **`Hạn chế`** (Cell `[94]`) và **`Số liệu cho hướng tiếp theo`** (Cell `[95]`): chỉ `H2D 10.94 ms (27.1%)`, `blur 20.7%`, `P1–P3 hai ảnh 19.86 ms (49.2% E2E)`.
+* **Highlight trên màn hình:** `Bài học` (`[92]`–`[93]`): Profiling dẫn đường, FP64 đắt trên T4, Thread/Warp/Block cho kernel nhỏ, Workspace bền | `Hạn chế & Hướng tiếp theo` (`[94]`–`[95]`): Pinned H2D (`10.94 ms`), Shared-mem `blur` (`20.7%`), 2 CUDA streams A & B (`49.2%` E2E), song song hóa `countFeatures<<<1,1>>>` (`1.072 ms` ở 720p, Cell `[75]`), cải tiến chiếu trụ / đặc trưng cho cảnh đêm.
 * **Full Narration:**
-  > Tổng kết lại, nhóm rút ra 5 bài học thực chiến: luôn **profile trước khi tối ưu** để đánh trúng nút thắt thật; **quản lý bộ nhớ** (`V5`) quyết định không kém tính toán thuần túy; ánh xạ công việc hợp lý ở mức **Thread/Warp/Block** (`V6`, `V7`) giải quyết giới hạn độ bão hòa ở ảnh nhỏ; **kiểm soát độ chính xác** (`V3`, `V4`) và **kiểm chứng tự động chặt chẽ** giúp tối ưu mạnh tay mà vẫn đúng; và luôn phân biệt **E2E** với **Kernel time**. Về **hướng phát triển tương lai** *(chưa triển khai trong bản hiện tại)*, số đo V7 ở 4K cho thấy 4 hướng cải tiến trực tiếp: dùng **pinned staging** cho ảnh đầu vào để giảm H2D (hiện chiếm 11.48 ms = 27.5% E2E); áp dụng **shared-memory tiling cho kernel `blur`** (đứng hạng 1 Nsight 4K với 20.8% kernel); chạy **hai CUDA Streams** song song cho ảnh A và B ở P1–P3 (hiện chạy nối tiếp tốn 20.54 ms = 49.1% E2E); song song hóa các kernel còn tuần tự như **`countFeatures<<<1,1>>>`** (1.06 ms ở 720p); và nâng cấp bộ dò đặc trưng thích nghi tương phản / mô hình chiếu trụ cho cảnh đêm.
+  > Kéo xuống **Mục 9 (`Kết luận`, Cells `[92]`–`[95]`)**, nhóm đúc kết 4 bài học thực chiến: (1) luôn để profiling dẫn đường thay vì tối ưu cảm tính; (2) tránh nghẽn FP64 bằng tính toán nguyên và FP32 có kiểm soát; (3) khớp chiến lược Thread/Warp/Block cho các kernel ít luồng như `describeWarp` và `selectRefineBlock`; và (4) quản lý bộ nhớ bền để không đánh mất công sức tối ưu kernel vào `cudaMalloc` và cấp phát host.
+  >
+  > Về **hạn chế** tại **Cell `[94]`**: hệ thống còn vướng giới hạn Homography với parallax hoặc ảnh chiếu trụ hai lần quét, feather chưa bù sáng hay lọc vật chuyển động, và mức 4K của 3 cặp chuẩn là ảnh phóng LANCZOS. Từ số đo V7 ở **Cell `[95]`**, nhóm đề xuất các **hướng tiếp theo chưa triển khai** rất rõ ràng: dùng **pinned staging cho H2D** (đang tốn `10.94 ms = 27.1%` E2E ở 4K), dùng **shared-memory tiling cho `blur`** (`20.7%` kernel), chạy **2 CUDA Streams** song song cho ảnh A và B ở P1–P3 (đang chạy nối tiếp mất `19.86 ms = 49.2%` E2E), song song hóa `countFeatures<<<1,1>>>` (`1.072 ms` ở 720p theo bảng Cell `[75]`), và nâng cấp mô hình chiếu trụ/thích nghi tương phản cho cảnh đêm.
 * **Source / Evidence:** `Group09_Final.ipynb` Cells `[75]`, `[92]`, `[93]`, `[94]`, `[95]`.
-* **Transition:** Sau cùng là phần tổng kết đồ án của nhóm.
+* **Transition:** Sau cùng, hãy tóm lược lại toàn bộ kết quả đạt được để kết thúc bài trình bày.
 
 ---
 
 ## Scene 24: Conclusion (`24:00–24:30` | 30 giây)
-* **Visual / Screen:** Khung hình Conclusion — Tóm tắt 4 cột mốc (`V0→V7`, `28/28 & 63/63` checks, `79.8× / 161.1× / 227.4×` trên Tesla T4), link GitHub repo & thông tin nhóm.
-* **Exact Action:** Chuyển sang khung hình Conclusion. Kết thúc chậm rãi, rõ ràng; giữ màn hình kết thúc 3–5 giây cuối trước khi dừng video.
-* **On-screen Text:**
-  * **Group 09 – Panorama Image Stitching with CUDA (V0–V7)**
-  * Verified: `28/28` Synthetic | `63/63` Real | Speedup (Tesla T4): `79.8×` (720p) | `161.1×` (1080p) | `227.4×` (4K)
-  * Repo: `TruongQuangPhat/cuda-image-stitching` (`v-final`) — **Thank you!**
+* **Vị trí Notebook / Cuộn tới:** Có thể giữ tại **Mục `10` (`Cell [96]`–`[97]`: Tài liệu tham khảo, Khai báo AI & trạng thái kiểm tra toàn notebook PASS)** hoặc kéo lại lên **Cell `[0]` (`Thông tin nhóm`) / Cell `[80]`** làm màn hình kết.
+* **Exact Action:** Chỉ nhanh vào **Cell `[97]` (`@title Kiểm tra và lưu báo cáo`)** hoặc kéo lên **Cell `[0]`** để hiện đầy đủ tên đồ án, 3 thành viên và link repo GitHub; giữ ổn định 3–5 giây cuối.
+* **Highlight trên màn hình:** `Group 09 – Panorama Image Stitching with CUDA (V0–V7)` | `28/28` Synthetic, `63/63` Real | `71.0×` (720p V6) | `145.4×` (1080p V7) | `214.2×` (4K V7) | Repo `TruongQuangPhat/cuda-image-stitching` (`v-final`).
 * **Full Narration:**
-  > Như vậy, Nhóm 09 đã hoàn thành thiết kế, hiện thực và kiểm chứng toàn diện pipeline ghép ảnh Panorama qua 8 phiên bản **V0 đến V7** bằng C++17 và CUDA. Toàn bộ mã nguồn đạt 28/28 phép kiểm chứng tổng hợp, 63/63 phép kiểm chứng ảnh thật chuẩn, đạt tăng tốc **79.8× ở 720p, 161.1× ở 1080p và 227.4× ở 4K** trên Tesla T4, đồng thời mang lại cho chúng em kinh nghiệm thực tế sâu sắc về lập trình GPU song song hướng dữ liệu và đo đạc hiệu năng. Chúng em xin cảm ơn thầy cô và các bạn đã theo dõi phần trình bày của **Nhóm 09 – Panorama Image Stitching with CUDA**.
-* **Source / Evidence:** `Group09_Final.ipynb` Cells `[5]`, `[80]`, `[96]`; `README.md`.
+  > Tổng kết lại, Nhóm 09 đã thiết kế, cài đặt và kiểm chứng đầy đủ pipeline ghép ảnh Panorama từ phiên bản tuần tự **V0 đến V7** trên GPU CUDA. Toàn bộ mã nguồn đạt **`28/28`** phép kiểm tra tổng hợp, **`63/63`** phép kiểm tra ảnh thật chuẩn, và đạt tăng tốc End-to-End **`71.0×` ở 720p (V6), `145.4×` ở 1080p và `214.2×` ở 4K (V7)** trên Tesla T4 — toàn bộ mã nguồn và nhật ký thực nghiệm đã công khai tại repo `TruongQuangPhat/cuda-image-stitching` ở tag `v-final` kèm tài liệu tham khảo và khai báo AI ở Mục 10. Nhóm 09 xin cảm ơn thầy cô và các bạn đã theo dõi!
+* **Source / Evidence:** `Group09_Final.ipynb` Cells `[0]`, `[5]`, `[80]`, `[96]`, `[97]`; `README.md`.
 * **Transition:** *(Kết thúc video)*.
