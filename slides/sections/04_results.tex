@@ -1,6 +1,6 @@
-% Slide 13–15: tổng hợp hiệu năng, kết quả ghép, failure case.
+% Slide 13–16: tổng hợp hiệu năng, pipeline trên một cặp ảnh, kết quả ghép, failure case.
 
-% Người trình bày: Phúc — 0:45
+% Người trình bày: Phúc — 0:40
 \begin{frame}{Tổng hợp hiệu năng}
   \begin{columns}[c,onlytextwidth]
     \column{0.61\textwidth}
@@ -25,7 +25,25 @@
   \end{columns}
 \end{frame}
 
-% Người trình bày: Phước — 0:30
+% Người trình bày: Phúc — 0:40
+\begin{frame}{Pipeline trên một cặp ảnh}
+  \begin{columns}[T,totalwidth=\textwidth]
+    \column{0.32\textwidth}
+    \vspace{0.2cm}
+    {\small\renewcommand{\arraystretch}{1.2}\setlength{\tabcolsep}{3pt}\pairtable\par}
+    \vspace{0.6em}
+    {\footnotesize\raggedright V1–V7 so với V0: cùng keypoint và match, H lệch $\le$ 1~px, MAE $\le$ 0.003293.\par}
+    \column{0.64\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{fig_pipeline_pair}\par
+    \vspace{0.25cm}
+    \includegraphics[width=0.671\linewidth]{fig_pipeline_pano}\par
+    \vspace{0.1cm}
+    {\footnotesize\color{hcmusGray}school\_standard, 1080p; kết quả V0, giống V1–V7\par}
+  \end{columns}
+\end{frame}
+
+% Người trình bày: Phước — 0:20
 \begin{frame}{Kết quả ghép}
   \vfill
   \centering

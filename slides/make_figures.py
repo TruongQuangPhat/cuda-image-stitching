@@ -256,38 +256,129 @@ def fig_gallery():
     plt.close(fig)
 
 
-def fig_night():
-    pair, resolution = "night_challenging", "medium"
-    folder = OUT / pair / resolution / "v0"
+KP_BLUE, MATCH_ORANGE, INLIER_PINK, LINK_GREEN = "#00BFFF", "#FF8C00", "#FF1493", "#16A34A"
+MAX_LINKS = 40  # số cặp inlier được nối tối đa trên hình
+
+
+def inlier_pairs(metrics, trace, width):
+    """Cặp (A, B) của các match có sai số chiếu B→A ≤ ngưỡng RANSAC với H của metrics; cùng công thức fs.inlier_points."""
+    if not trace or not trace.get("matches") or not any(metrics.get("H_B_to_A", [])):
+        return np.zeros((0, 2)), np.zeros((0, 2))
+    a = np.array([trace["a"][i][:2] for i, j, *_ in trace["matches"]], dtype=float)
+    b = np.array([trace["b"][j][:2] for i, j, *_ in trace["matches"]], dtype=float)
+    p = np.asarray(metrics["H_B_to_A"], dtype=float).reshape(3, 3) @ np.c_[b, np.ones(len(b))].T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        error = np.linalg.norm((p[:2] / p[2]).T - a, axis=1)
+    keep = error <= fs.threshold(width)
+    assert len(a[keep]) == len(fs.inlier_points(metrics, trace, width))
+    return a[keep], b[keep]
+
+
+def link_sample(a, count=MAX_LINKS, seed=0):
+    """Chỉ số các cặp inlier được nối: hết nếu ≤ count; ngược lại chia theo x của A thành count dải, mỗi dải chọn một
+    cặp bằng RNG seed cố định, nên mẫu phân bố đều theo x và không đổi giữa các lần chạy."""
+    order = np.argsort(a[:, 0], kind="stable")
+    if len(order) <= count:
+        return order
+    rng = np.random.default_rng(seed)
+    return np.array([rng.choice(chunk) for chunk in np.array_split(order, count)])
+
+
+def pair_panel(fig_w, img_w, gap, legend_h, pair, resolution, version=0, gain=1.0, kp_size=7, ring_size=26, x_size=34,
+               legend_size=11):
+    """Hai ảnh A | B cạnh nhau: keypoint (chấm xanh, mờ), keypoint có match (vòng cam), inlier (× hồng) và đường nối
+    xanh lục giữa các cặp inlier (mẫu tối đa MAX_LINKS). Không nhãn trên ảnh; legend một dòng dưới hình."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import ConnectionPatch
+    folder = OUT / pair / resolution / f"v{version}"
     metrics = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
     trace = json.loads((folder / "trace.json").read_text(encoding="utf-8"))
     width, height = fs.SIZES[resolution]
-    inliers = fs.inlier_points(metrics, trace, width)
+    in_a, in_b = inlier_pairs(metrics, trace, width)
     matched = {side: sorted({m[k] for m in trace["matches"]}) for k, side in enumerate("ab")}
-    fig_w, img_w, gap, legend_h = 14.2, 7.0, 0.2, 0.7
     img_h = img_w * 9 / 16
     fig = plt.figure(figsize=(fig_w * CM, (img_h + legend_h) * CM))
-    handles = []
+    x0 = (fig_w - 2 * img_w - gap) / 2
+    axes = {}
     for s, side in enumerate("ab"):
-        ax = fig.add_axes([s * (img_w + gap) / fig_w, legend_h / (img_h + legend_h), img_w / fig_w, img_h / (img_h + legend_h)])
+        ax = fig.add_axes([(x0 + s * (img_w + gap)) / fig_w, legend_h / (img_h + legend_h), img_w / fig_w, img_h / (img_h + legend_h)])
         image = np.asarray(input_image(pair, side, (width, height)), dtype=np.float32)
-        ax.imshow(np.clip(image * fs.DISPLAY_GAIN, 0, 255).astype(np.uint8)[::2, ::2], extent=(0, width, height, 0))
+        ax.imshow(np.clip(image * gain, 0, 255).astype(np.uint8)[::2, ::2], extent=(0, width, height, 0))
         points = np.array([k[:2] for k in trace[side]], dtype=float).reshape(-1, 2)
         chosen = np.array([trace[side][i][:2] for i in matched[side]], dtype=float).reshape(-1, 2)
-        h1 = ax.scatter(points[:, 0], points[:, 1], s=11, facecolors="none", edgecolors="#00BFFF", linewidths=0.8)
-        h2 = ax.scatter(chosen[:, 0], chosen[:, 1], s=40, facecolors="none", edgecolors="#FF8C00", linewidths=1.3)
-        if side == "a":
-            h3 = ax.scatter(inliers[:, 0], inliers[:, 1], s=50, marker="x", color="#FF1493", linewidths=1.6)
-            handles = [h1, h2, h3]
+        inl = in_a if side == "a" else in_b
+        ax.scatter(points[:, 0], points[:, 1], s=kp_size, color=KP_BLUE, alpha=0.5, linewidths=0)
+        ax.scatter(chosen[:, 0], chosen[:, 1], s=ring_size, facecolors="none", edgecolors=MATCH_ORANGE, linewidths=0.9)
+        ax.scatter(inl[:, 0], inl[:, 1], s=x_size, marker="x", color=INLIER_PINK, linewidths=1.1)
         ax.set_xlim(0, width)
         ax.set_ylim(height, 0)
         ax.axis("off")
-        note(f"fig_night: ảnh {side.upper()} 1080p: {len(points)} keypoint, {len(chosen)} có match")
-    note(f"fig_night: inlier của H bị từ chối trên A: {len(inliers)}")
-    fig.legend(handles, ["keypoint", "có match", "inlier"], loc="lower center", ncol=3, frameon=False,
-               fontsize=12, handletextpad=0.2, columnspacing=1.2, bbox_to_anchor=(0.5, -0.04))
-    fig.savefig(FIG / "fig_night.pdf", dpi=200)
+        axes[side] = ax
+        note(f"pair_panel {pair} {LABEL[resolution]} V{version}: ảnh {side.upper()}: {len(points)} keypoint, {len(chosen)} có match")
+    links = link_sample(in_a)
+    for i in links:
+        fig.add_artist(ConnectionPatch(xyA=tuple(in_a[i]), coordsA="data", axesA=axes["a"], xyB=tuple(in_b[i]),
+                                       coordsB="data", axesB=axes["b"], color=LINK_GREEN, linewidth=0.7, alpha=0.85))
+    note(f"pair_panel {pair} {LABEL[resolution]} V{version}: {len(trace['matches'])} match, {len(in_a)} inlier "
+         f"(metrics: {metrics['inliers']}), nối {len(links)} cặp")
+    handles = [Line2D([], [], marker="o", linestyle="none", markersize=4, markerfacecolor=KP_BLUE, markeredgewidth=0, alpha=0.6),
+               Line2D([], [], marker="o", linestyle="none", markersize=6, markerfacecolor="none", markeredgecolor=MATCH_ORANGE, markeredgewidth=1.0),
+               Line2D([], [], marker="x", linestyle="none", markersize=6, color=INLIER_PINK, markeredgewidth=1.3),
+               Line2D([], [], color=LINK_GREEN, linewidth=1.2)]
+    legend = fig.legend(handles, ["keypoint", "có match", "inlier", "cặp inlier được nối"], loc="upper center",
+                        bbox_to_anchor=(0.5, -0.02), borderaxespad=0.4, ncol=4, frameon=False, fontsize=legend_size,
+                        handlelength=0.7, handletextpad=0.2, columnspacing=0.45)
+    fig.canvas.draw()
+    width_cm = legend.get_window_extent().width / fig.dpi * 2.54
+    note(f"pair_panel {pair}: legend {legend_size} pt, rộng {width_cm:.2f} cm / hình {fig_w} cm")
+    return fig, metrics
+
+
+def fig_pipeline_pair():
+    """Slide "Pipeline trên một cặp ảnh": school_standard 1080p, V0 (V1–V7 cho cùng keypoint, match và inlier)."""
+    fig, metrics = pair_panel(9.25, 4.525, 0.2, 0.0, "school_standard", "medium", kp_size=3, ring_size=16, x_size=20)
+    fig.savefig(FIG / "fig_pipeline_pair.pdf", dpi=200, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
+    with Image.open(OUT / "school_standard/medium/v7/panorama.png") as image:
+        pano = image.convert("RGB")
+    w, h = pano.size
+    assert (w, h) == (metrics["canvas_width"], metrics["canvas_height"]), (w, h)
+    pano_h = 2.5  # thu panorama (giữ tỷ lệ) để cột hình vừa vùng nội dung; hình cặp ảnh giữ nguyên
+    pano_w = pano_h * w / h
+    fig = plt.figure(figsize=(pano_w * CM, pano_h * CM))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.imshow(np.asarray(pano.resize((1200, round(1200 * h / w)), Image.Resampling.LANCZOS)))
+    ax.axis("off")
+    fig.savefig(FIG / "fig_pipeline_pano.pdf", dpi=200)
+    plt.close(fig)
+    note(f"fig_pipeline_pano: school_standard 1080p V7 panorama {w}×{h}, {pano_w:.2f}×{pano_h} cm")
+
+
+def fig_night():
+    fig, metrics = pair_panel(14.2, 7.0, 0.2, 0.0, "night_challenging", "medium", gain=fs.DISPLAY_GAIN,
+                              kp_size=11, ring_size=40, x_size=50, legend_size=13)
+    fig.savefig(FIG / "fig_night.pdf", dpi=200, bbox_inches="tight", pad_inches=0.08)
+    plt.close(fig)
+
+
+def write_tables():
+    """Bảng metric cho slide "Pipeline trên một cặp ảnh" (sections/tables_generated.tex): cặp school_standard 1080p,
+    V0, đọc từ output/final/.../metrics.json, không gõ tay."""
+    lines = ["% Sinh tự động bởi slides/make_figures.py từ output/final/; không sửa tay.", ""]
+    m = json.loads((OUT / "school_standard/medium/v0/metrics.json").read_text(encoding="utf-8"))
+    rate = m["inliers"] / m["matches"] * 100
+    lines += [r"\newcommand{\pairtable}{%", r"  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xr@{}}", r"    \toprule",
+              r"    Metric & Giá trị\\", r"    \midrule",
+              rf"    Keypoint A / B & {m['keypoints_a']} / {m['keypoints_b']}\\",
+              rf"    Match (ratio + tương hỗ) & {m['matches']}\\",
+              rf"    Inlier RANSAC & \num{{{m['inliers']}}}\\",
+              rf"    Inlier / match & {rate:.1f}\%\\",
+              rf"    Canvas & {m['canvas_width']}×{m['canvas_height']}\\",
+              r"    \bottomrule", r"  \end{tabularx}}", ""]
+    note(f"pairtable: school_standard 1080p V0: keypoints {m['keypoints_a']}/{m['keypoints_b']}, matches {m['matches']}, "
+         f"inliers {m['inliers']} ({rate:.1f}%), canvas {m['canvas_width']}×{m['canvas_height']}")
+
+    (HERE / "sections/tables_generated.tex").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main():
@@ -301,6 +392,8 @@ def main():
     fig_summary_speedup()
     fig_gallery()
     fig_night()
+    fig_pipeline_pair()
+    write_tables()
     (FIG / "numbers.txt").write_text("\n".join(LOG) + "\n", encoding="utf-8")
     print(f"Font: {FAMILY}")
     print("\n".join(LOG))
