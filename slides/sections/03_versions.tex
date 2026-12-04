@@ -1,0 +1,80 @@
+% Slide 7–12: mỗi version V2–V7 một slide, cùng bố cục.
+
+% Người trình bày: Phúc — 0:40
+\begin{frame}{V2 — Gom corner trước sort}
+  \versionslide{%
+    \vitem{Bottleneck}{Thrust sort chiếm 35.1\%~kernel (\mbox{V1, 4K}).}
+    \begin{valgo}
+      \item FAST + NMS đánh dấu corner trên ảnh.
+      \item Bộ đếm atomic gom corner thành mảng liên tục.
+      \item Chỉ sort mảng corner, chọn top keypoint như V1.
+    \end{valgo}
+    \vitem{Kết quả}{P2 nhanh \mbox{\num{×2.1}~ở~4K}.}
+  }{fig_v2}{\src}{}
+\end{frame}
+
+% Người trình bày: Phúc — 0:40
+\begin{frame}{V3 — Harris bằng tổng số nguyên}
+  \versionslide{%
+    \vitem{Bottleneck}{Harris + NMS chiếm 45.5\%~(\mbox{V2, 4K}).}
+    \begin{valgo}
+      \item Gradient là hiệu hai byte, trọng số binomial là số nguyên.
+      \item Cộng $\sum w I_x^2$, $\sum w I_y^2$, $\sum w I_x I_y$ trên cửa sổ \mbox{7×7} bằng int32.
+      \item Chia một lần cho hằng chuẩn hoá, rồi tính response Harris.
+    \end{valgo}
+    \vitem{Kết quả}{P2 nhanh \mbox{\num{×3.4}~ở~4K}.}
+  }{fig_v3}{\src}{}
+\end{frame}
+
+% Người trình bày: Phước — 0:40
+\begin{frame}{V4 — Render FP32}
+  \versionslide{%
+    \vitem{Bottleneck}{kernel render chiếm 48.5\%~(\mbox{V3, 4K}).}
+    \begin{valgo}
+      \item Mỗi thread một pixel output, chiếu ngược qua H.
+      \item Nội suy bilinear và trọng số feather tính bằng FP32.
+      \item Thuật toán giữ nguyên, chỉ đổi kiểu số từ FP64.
+    \end{valgo}
+    \vitem{Kết quả}{P6 nhanh \mbox{\num{×15.5}~ở~4K}.}
+  }{fig_v4}{\src}{}
+\end{frame}
+
+% Người trình bày: Phước — 0:45
+\begin{frame}{V5 — Workspace bền}
+  \versionslide{%
+    \vitem{Bottleneck}{cấp phát + output chiếm 44.3\%~E2E (\mbox{V4, 4K}).}
+    \begin{valgo}
+      \item Cấp phát vùng nhớ GPU và vùng tạm Thrust một lần.
+      \item Output dùng bộ nhớ host pinned cấp phát sẵn.
+      \item Các lần gọi sau tái sử dụng, không cấp phát lại.
+    \end{valgo}
+    \vitem{Kết quả}{nhanh \mbox{\num{×9.1}~ở~4K}.}
+  }{fig_v5}{\src}{}
+\end{frame}
+
+% Người trình bày: Phát — 0:40
+\begin{frame}{V6 — Một warp mỗi keypoint}
+  \versionslide{%
+    \vitem{Bottleneck}{kernel descriptor chiếm 31.0\%~(\mbox{V5, 720p}).}
+    \begin{valgo}
+      \item Mỗi keypoint giao cho một warp 32 thread.
+      \item Mỗi thread cộng moment một cột, gộp trong warp.
+      \item Mỗi vòng ghép 32 phép so sánh thành 32 bit; 8 vòng.
+    \end{valgo}
+    \vitem{Kết quả}{P3 nhanh \mbox{\num{×3.8}~ở~720p}.}
+  }{fig_v6}{\src}{}
+\end{frame}
+
+% Người trình bày: Phát — 0:45
+\begin{frame}{V7 — RANSAC hợp tác}
+  \versionslide{%
+    \vitem{Bottleneck}{chọn model 1 thread chiếm 19.5\%~(\mbox{V6, 720p}).}
+    \begin{valgo}
+      \item Mỗi warp chấm điểm một hypothesis trên mọi match.
+      \item Một block 256 thread chọn model tốt nhất bằng reduction.
+      \item Block gom inlier, cộng $A^{\mathsf T}A$; một thread giải hệ \mbox{9×9}.
+    \end{valgo}
+    \vitem{Kết quả}{P5 nhanh \mbox{\num{×1.2–×1.4}}.}
+    \vnote{E2E 720p~×0.9 do dao động ở P2.}
+  }{fig_v7}{\src}{}
+\end{frame}

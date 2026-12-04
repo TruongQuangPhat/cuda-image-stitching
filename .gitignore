@@ -20,7 +20,12 @@ Group09_Final.pdf
 Group09_Final.html
 Group09_Slides.pdf
 slides/main.pdf
-slides/figures/
+# Hình slide: chỉ commit PDF vector do slides/make_figures.py sinh ra
+slides/figures/*
+!slides/figures/*.pdf
+# PDF build của theme demo và PNG kiểm tra trang slide
+slides/theme_demo.pdf
+slides/check/
 
 # File tạm LaTeX
 *.aux
@@ -32,3 +37,5 @@ slides/figures/
 *.fdb_latexmk
 *.fls
 *.xdv
+*.synctex.gz
+*.vrb

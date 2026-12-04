@@ -1,0 +1,27 @@
+% Slide 5–6: V0 và V1.
+
+% Người trình bày: Phát — 0:35
+\begin{frame}{V0 — Tuần tự trên CPU}
+  \versionslide{%
+    \vitem{Bottleneck}{P2 chiếm \num{55.5–69.4\%}~E2E.}
+    \begin{valgo}
+      \item Mỗi stage là vòng lặp trên một luồng CPU.
+      \item P1, P2, P6 duyệt từng pixel; P3, P4 duyệt từng keypoint.
+      \item P5 thử lần lượt 2.000~hypothesis RANSAC.
+    \end{valgo}
+    \vitem{Kết quả}{E2E ở 4K là \mbox{8642.15 ms}.}
+  }{fig_v0}{\src}{}
+\end{frame}
+
+% Người trình bày: Phát — 0:35
+\begin{frame}{V1 — Sáu stage trên GPU}
+  \versionslide{%
+    \vitem{Bottleneck}{P2 của V0 chiếm 69.4\%~E2E~ở~4K.}
+    \begin{valgo}
+      \item P1, P2, P6: mỗi thread xử lý một pixel.
+      \item P3, P4: mỗi thread một keypoint; P5: một hypothesis.
+      \item P2 sort mọi pixel bằng Thrust; một thread chọn model.
+    \end{valgo}
+    \vitem{Kết quả}{E2E 4K còn \num{170.16~ms}.}
+  }{fig_v1}{\src}{}
+\end{frame}

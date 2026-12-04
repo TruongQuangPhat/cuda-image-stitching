@@ -1,88 +1,65 @@
-\section{Bài toán và dữ liệu}
+% Slide 2–4: bài toán và pipeline, các phiên bản, dữ liệu.
 
-\begin{frame}{Bài toán}
-  \begin{columns}[T]
-    \begin{column}{0.46\textwidth}
-      \begin{itemize}
-        \item Ghép \alert{hai ảnh chụp chồng lấp} thành một ảnh rộng.
-        \item Viết lại toàn bộ trên \alert{GPU (CUDA)} để chạy nhanh.
-        \item Kết quả phải \alert{giống bản chạy CPU}.
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.52\textwidth}
-      \includegraphics[width=\linewidth]{pano_river}\\[2pt]
-      {\scriptsize Kết quả: bờ sông, ảnh 1080p}
-    \end{column}
-  \end{columns}
-\end{frame}
-
-\begin{frame}{Quy trình 6 bước}
+% Người trình bày: Phước — 0:45
+\begin{frame}{Bài toán và pipeline}
+  \vfill
+  {\large Hai ảnh có vùng chồng lấp $\rightarrow$ một panorama\par}
+  \vfill
   \centering
-  \begin{tikzpicture}[node distance=2.5mm, box/.style={draw=mDarkTeal, fill=mDarkTeal!8, rounded corners,
-      minimum width=19mm, minimum height=12mm, align=center, font=\footnotesize}, >={Stealth}]
-    \node[box] (p1) {1\\Ảnh xám};
-    \node[box, right=of p1] (p2) {2\\Tìm\\điểm góc};
-    \node[box, right=of p2] (p3) {3\\Mô tả\\điểm};
-    \node[box, right=of p3, fill=accent!10, draw=accent] (p4) {4\\Ghép cặp\\điểm};
-    \node[box, right=of p4, fill=accent!10, draw=accent] (p5) {5\\Tìm phép\\biến đổi};
-    \node[box, right=of p5, fill=accent!10, draw=accent] (p6) {6\\Biến đổi\\+ trộn ảnh};
-    \foreach \a/\b in {p1/p2,p2/p3,p3/p4,p4/p5,p5/p6} \draw[->] (\a) -- (\b);
-    \draw[decorate, decoration={brace, mirror, amplitude=4pt}] ([yshift=-2mm]p1.south west) -- ([yshift=-2mm]p3.south east)
-      node[midway, below=5pt, font=\small] {làm riêng từng ảnh};
-    \draw[decorate, decoration={brace, mirror, amplitude=4pt}] ([yshift=-2mm]p4.south west) -- ([yshift=-2mm]p6.south east)
-      node[midway, below=5pt, font=\small] {cần cả hai ảnh};
+  \begin{tikzpicture}[
+      st/.style={draw=hcmusBlue,line width=1pt,fill=hcmusLavender,rounded corners=4pt,align=center,text width=3.15cm,
+                 minimum height=1.6cm,inner sep=3pt,drop shadow={opacity=0.25,shadow xshift=1.5pt,shadow yshift=-1.5pt}},
+      io/.style={circle,fill=hcmusDark,text=white,font=\large\bfseries,minimum size=0.62cm,inner sep=0pt},
+      arr/.style={-{Stealth[length=2.6mm,width=2.2mm]},line width=1.4pt,hcmusBlue}]
+    \foreach \y/\n in {2.1/A,0/B} {
+      \node[st] (p1\n) at (1.985,\y) {\stg{P1 Tiền xử lý}{Gray + blur}};
+      \node[st] (p2\n) at (5.635,\y) {\stg{P2 Keypoint}{FAST-9 + Harris}};
+      \node[st] (p3\n) at (9.285,\y) {\stg{P3 Descriptor}{rBRIEF 256 bit}};
+      \node[io] (in\n) at (p1\n.north west) {\n};
+      \draw[arr] (p1\n) -- (p2\n);
+      \draw[arr] (p2\n) -- (p3\n);
+    }
+    \node[st,text width=3.3cm] (p4) at (13.16,2.1) {\stg{P4 Matching}{Hamming 2-NN}};
+    \node[st,text width=3.3cm] (p5) at (13.16,0) {\stg{P5 Homography}{DLT + RANSAC}};
+    \node[st,text width=3.3cm] (p6) at (13.16,-2.1) {\stg{P6 Warp+blend}{Warp + feather}};
+    \draw[arr] (p3A) -- (p4);
+    \draw[arr] (p3B.east) -- ++(0.35,0) |- ([yshift=-6pt]p4.west);
+    \draw[arr] (p4) -- (p5);
+    \draw[arr] (p5) -- (p6);
+    \node[fill=hcmusDark,text=white,rounded corners=4pt,font=\large\bfseries,inner xsep=12pt,inner ysep=10pt,
+          drop shadow={opacity=0.25,shadow xshift=1.5pt,shadow yshift=-1.5pt}] (out) at (9.285,-2.1) {Panorama};
+    \draw[arr] (p6) -- (out);
   \end{tikzpicture}
-
-  \vspace{7mm}
-  \begin{itemize}\small
-    \item Mỗi điểm ảnh, mỗi điểm góc được xử lý độc lập: \alert{rất hợp với GPU}.
-    \item Mô tả điểm dạng 256 bit nên so khớp nhanh; RANSAC chịu được cặp ghép sai.
-  \end{itemize}
+  \vfill
 \end{frame}
 
-\begin{frame}{Dữ liệu: 3 địa điểm tự chụp + 1 cặp khó}
-  \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
-      \small
-      \begin{tabular}{@{}ll@{}}
-        \toprule
-        Cặp ảnh & Loại\\
-        \midrule
-        Giảng đường & Chuẩn\\
-        Toà nhà & Chuẩn\\
-        Bờ sông & Chuẩn\\
-        Mặt tiền giảng đường & \alert{Khó}\\
-        \bottomrule
-      \end{tabular}
-      \vspace{3mm}
-      \begin{itemize}\small
-        \item Mỗi cặp chạy ở 3 cỡ: 720p, 1080p, 4K.
-        \item Ảnh gốc nhỏ hơn 4K nên cỡ 4K là ảnh phóng.
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.5\textwidth}
-      \centering
-      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_school}\\[3pt]
-      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_building}\\[3pt]
-      \includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{input_river}
-    \end{column}
-  \end{columns}
+% Người trình bày: Phước — 0:35
+\begin{frame}{Các phiên bản}
+  \vfill
+  \centering
+  {\large\renewcommand{\arraystretch}{1.24}\rowcolors{2}{white}{hcmusLavender!60}%
+  \begin{tabularx}{0.95\textwidth}{@{}l X l@{}}
+    \toprule
+    \textbf{Bản} & \textbf{Ý tưởng chính} & \textbf{Stage}\\
+    \midrule
+    V0 & Tuần tự trên một luồng CPU & —\\
+    V1 & Sáu stage trên GPU, kernel cơ bản & P1–P6\\
+    V2 & Gom corner trước khi sort & P2\\
+    V3 & Harris bằng tổng số nguyên & P2\\
+    V4 & Render bằng FP32 & P6\\
+    V5 & Workspace bền, output pinned & Cấp phát, output\\
+    V6 & Một warp cho mỗi keypoint & P3\\
+    V7 & RANSAC hợp tác warp/block & P5\\
+    \bottomrule
+  \end{tabularx}\par}
+  \vfill
 \end{frame}
 
-\begin{frame}{Kiểm tra tính đúng}
-  \begin{columns}[c]
-    \begin{column}{0.55\textwidth}
-      \begin{itemize}
-        \item Mỗi bản GPU được so với bản CPU (V0) trên cùng ảnh.
-        \item So từng bước: điểm góc, cặp ghép, phép biến đổi, ảnh kết quả.
-        \item Ảnh kết quả lệch tối đa \alert{1 mức xám}.
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.4\textwidth}
-      \begin{block}{Kết quả}
-        \centering
-        \Large \good{\CorrectPass/\CorrectTotal} lần so sánh đạt
-      \end{block}
-    \end{column}
-  \end{columns}
+% Người trình bày: Phúc — 0:30
+\begin{frame}{Dữ liệu}
+  \vspace*{0.36cm}% bù phần thanh tiêu đề để lưới nằm giữa vùng nội dung
+  \vfill
+  \centering
+  \includegraphics[width=14.5cm]{fig_dataset}
+  \vfill
 \end{frame}

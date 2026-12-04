@@ -1,179 +1,310 @@
-"""Build slide figures, tables and number macros from the executed run in ../output/final.
+"""Sinh hình PDF vector cho slide từ output/final/ (kết quả chốt của Group09_Final.ipynb).
 
-Every number on the slides comes from here, so slides always match the notebook outputs.
-Usage: python make_figures.py   (then: latexmk -xelatex main.tex)
+Chạy từ gốc repo hoặc từ slides/:  python slides/make_figures.py
+Hình được vẽ đúng kích thước đặt trên slide (cm, scale 1), nên cỡ chữ trong hình là cỡ chữ thật khi chiếu:
+trục và legend 11–12 pt, nhãn giá trị 14 pt đậm. Không thanh sai số, tối đa 2 màu dữ liệu mỗi biểu đồ (tổng hợp: 3 đường).
 """
 import json
-import re
+import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import pandas as pd
-from PIL import Image, ImageOps
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
+from PIL import Image, ImageOps  # noqa: E402
 
-OUT = Path(__file__).resolve().parent.parent / "output/final"
-FIG = Path(__file__).resolve().parent / "figures"
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "src"))
+import final_support as fs  # noqa: E402  (màu version, TARGET_STAGE, cách tính mean theo mức)
+
+OUT = fs.OUT
+FIG = HERE / "figures"
 FIG.mkdir(exist_ok=True)
-RES = {"small": "720p", "medium": "1080p", "large": "4K"}
-STAGES = [f"p{i}_ms" for i in range(1, 7)]
-NAMES = ["1 Ảnh xám", "2 Tìm điểm góc", "3 Mô tả điểm", "4 Ghép cặp", "5 Tìm phép biến đổi", "6 Biến đổi + trộn"]
-COLORS = ["#8ecae6", "#219ebc", "#023047", "#ffb703", "#fb8500", "#e4572e", "#bbbbbb"]
-plt.rcParams.update({"font.size": 14, "axes.spines.top": False, "axes.spines.right": False})
+LEVELS = ["small", "medium", "large"]
+LABEL = fs.LABELS
+CM = 1 / 2.54
+EDGE = {"edgecolor": "#555555", "linewidth": 0.6}
+HCMUS_BLUE = "#3333B3"
+HCMUS_DARK = "#191970"
+SHADES = {"small": "#B7D3EE", "medium": "#5A9BD5", "large": "#1F4E99"}  # 720p / 1080p / 4K
 
-data = pd.concat([pd.read_csv(p) for p in sorted(OUT.glob("timings_v*.csv"))], ignore_index=True)
-versions = sorted(data.version.unique())
-last = versions[-1]
-per_config = data.groupby(["pair_id", "resolution", "version"]).mean(numeric_only=True)
-e2e = per_config.e2e_ms.unstack("version").dropna()          # configs successful in every version
-complete = e2e.index
-agg = e2e.groupby(level="resolution").mean().reindex(RES)
-stages = per_config.loc[per_config.index.droplevel("version").isin(complete)]
-stage_mean = stages.groupby(level=["resolution", "version"]).mean()
-macros = {}
-
-
-def fmt(x, digits=1):
-    return f"{x:,.{digits}f}".replace(",", "\\,")
-
-
-# ---- speedup table (ms, xV0, xprev for each resolution)
-rows = []
-for v in versions:
-    cells = [f"V{v}"]
-    for r in RES:
-        t = agg.loc[r, v]
-        cells += [fmt(t), "--" if v == 0 else f"{agg.loc[r, 0] / t:.1f}",
-                  "--" if v == 0 else f"{agg.loc[r, v - 1] / t:.2f}"]
-    rows.append(" & ".join(cells) + r" \\")
-header = " & ".join(rf"\multicolumn{{3}}{{c}}{{{name}}}" for name in RES.values())
-table = [r"\begin{tabular}{@{}l" + "rrr" * 3 + "@{}}", r"\toprule", "& " + header + r" \\",
-         r"\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-10}",
-         "Ver. " + r" & ms & $\times$V0 & $\times$trước" * 3 + r" \\", r"\midrule", *rows, r"\bottomrule", r"\end{tabular}"]
-(FIG / "speedup_table.tex").write_text("\n".join(table) + "\n", encoding="utf-8")
-
-# ---- speedup chart (log scale)
-fig, ax = plt.subplots(figsize=(10, 5))
-width = 0.26
-for i, (r, name) in enumerate(RES.items()):
-    speed = [agg.loc[r, 0] / agg.loc[r, v] for v in versions[1:]]
-    bars = ax.bar([v + (i - 1) * width for v in versions[1:]], speed, width, label=name, color=COLORS[i * 2 + 1])
-    ax.bar_label(bars, fmt="%.0f", fontsize=9, padding=2)
-ax.set_xticks(versions[1:], [f"V{v}" for v in versions[1:]])
-ax.set_ylabel("Nhanh hơn V0 (lần)")
-ax.legend(frameon=False, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
-fig.tight_layout(); fig.savefig(FIG / "speedup.pdf", bbox_inches="tight"); plt.close(fig)
-
-# ---- V0 breakdown at 4K
-v0 = stage_mean.loc[("large", 0), STAGES]
-fig, ax = plt.subplots(figsize=(7, 4.2))
-bars = ax.barh(NAMES[::-1], v0.values[::-1], color=COLORS[5::-1])
-ax.bar_label(bars, labels=[f"{t:,.0f} ms ({100 * t / v0.sum():.0f}%)" for t in v0.values[::-1]], padding=3, fontsize=10)
-ax.set_xlabel("ms (V0, ảnh 4K)"); ax.set_xlim(0, v0.max() * 1.45)
-fig.tight_layout(); fig.savefig(FIG / "v0_breakdown.pdf", bbox_inches="tight"); plt.close(fig)
-
-# ---- GPU stages at 4K, plus time outside kernels
-gpu = stage_mean.loc["large"].loc[versions[1:]]
-fig, ax = plt.subplots(figsize=(7.5, 4.8))
-left = pd.Series(0.0, index=gpu.index)
-for stage, name, color in zip(STAGES, NAMES, COLORS):
-    ax.barh([f"V{v}" for v in gpu.index], gpu[stage], left=left, color=color, label=name); left += gpu[stage]
-outside = gpu.e2e_ms - left
-ax.barh([f"V{v}" for v in gpu.index], outside, left=left, color=COLORS[6], label="Cấp phát, chép dữ liệu")
-for i, v in enumerate(gpu.index):
-    ax.text(gpu.e2e_ms[v] + 3, i, f"{gpu.e2e_ms[v]:.0f} ms", va="center", fontsize=10)
-ax.invert_yaxis(); ax.set_xlabel("ms, ảnh 4K"); ax.set_xlim(0, gpu.e2e_ms.max() * 1.15)
-ax.legend(frameon=False, fontsize=11, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.16))
-fig.tight_layout(); fig.savefig(FIG / "stages_4k.pdf", bbox_inches="tight"); plt.close(fig)
+# Font: TeX Gyre Heros (cùng font slide) nếu tìm thấy, ngược lại DejaVu Sans.
+for candidate in [*Path.home().glob(".TinyTeX/texmf-dist/fonts/opentype/public/tex-gyre/texgyreheros-*.otf"),
+                  *Path("/usr/share").glob("**/texgyreheros-*.otf")]:
+    font_manager.fontManager.addfont(str(candidate))
+FAMILY = "TeX Gyre Heros" if any(f.name == "TeX Gyre Heros" for f in font_manager.fontManager.ttflist) else "DejaVu Sans"
+plt.rcParams.update({
+    "font.family": FAMILY, "font.size": 12, "axes.labelsize": 12, "xtick.labelsize": 12, "ytick.labelsize": 11,
+    "legend.fontsize": 12, "axes.linewidth": 0.7, "pdf.fonttype": 42, "axes.unicode_minus": False,
+    "savefig.pad_inches": 0.02,
+})
+LOG = []
 
 
-# ---- Nsight kernel totals per run, V3..V5
-def kernels(version):
-    text = (OUT / f"profiling/v{version}_stats.txt").read_text(encoding="utf-8")
-    section = text.split("(cuda_gpu_kern_sum):")[1].split("Processing [")[0]
-    rows = {}
-    for line in section.splitlines():
-        # newer nsys prints thousands separators (274,546,184)
-        m = re.match(r"\s*([\d.]+)\s+([\d,]+)\s+([\d,]+)\s+.*?\s(\S.*)$", line)
-        if m and not line.strip().startswith("Time"):
-            name = m.group(4)
-            key = "render (P6)" if "render" in name else ("harrisNms (P2)" if "harrisNms" in name else "kernel khác")
-            rows[key] = rows.get(key, 0) + int(m.group(2).replace(",", "")) / 1e6
-    return rows, sum(rows.values())
+def note(text):
+    LOG.append(text)
 
 
-profile = json.loads((OUT / "profiling/commands.json").read_text(encoding="utf-8"))
-runs = 6  # 1 warm-up + 5 timed runs per trace
-nsys = {v: kernels(v) for v in (3, 4, 5)}
-fig, ax = plt.subplots(figsize=(6, 4.4))
-keys, colors = ["render (P6)", "harrisNms (P2)", "kernel khác"], ["#e4572e", "#219ebc", "#bbbbbb"]
-SHOWN_KEY = {"render (P6)": "Biến đổi + trộn (bước 6)", "harrisNms (P2)": "Tìm điểm góc (bước 2)", "kernel khác": "Phần còn lại"}
-bottom = [0.0] * 3
-for key, color in zip(keys, colors):
-    values = [nsys[v][0].get(key, 0) / runs for v in (3, 4, 5)]
-    ax.bar(["V3", "V4", "V5"], values, bottom=bottom, color=color, label=SHOWN_KEY[key])
-    bottom = [b + x for b, x in zip(bottom, values)]
-ax.set_ylabel("ms tính toán GPU / lượt"); ax.legend(frameon=False, fontsize=11, ncol=1, loc="upper center", bbox_to_anchor=(0.5, -0.1))
-fig.tight_layout(); fig.savefig(FIG / "nsys_v3_v4.pdf", bbox_inches="tight"); plt.close(fig)
-macros["NsysRenderPct"] = f"{100 * nsys[3][0]['render (P6)'] / nsys[3][1]:.0f}"
-macros["NsysHarrisPct"] = f"{100 * nsys[4][0]['harrisNms (P2)'] / nsys[4][1]:.0f}"
-macros["NsysPair"] = profile["pair_id"].replace("_", r"\_") + ", " + RES[profile["resolution"]]
+def timings(version):
+    return fs.with_overhead(pd.read_csv(OUT / f"timings_v{version}.csv"))
 
 
-# ---- images
-def save(src, name, width=1600):
-    with Image.open(src) as im:
-        im = im.convert("RGB"); im.thumbnail((width, width)); im.save(FIG / f"{name}.jpg", quality=88)
+DATA = {v: timings(v) for v in fs.VERSIONS}
+MEAN = {v: DATA[v].groupby("resolution").mean(numeric_only=True).reindex(LEVELS) for v in fs.VERSIONS}
+STD = {v: DATA[v].groupby("resolution").std(numeric_only=True).reindex(LEVELS) for v in fs.VERSIONS}
+for v in fs.VERSIONS:
+    counts = DATA[v].groupby("resolution").size().reindex(LEVELS)
+    assert (counts == 30).all(), (v, counts)  # 3 cặp chuẩn × 10 lượt mỗi mức
 
 
-# Inputs come from dataset/ (same 16:9 fit as the notebook), so the Colab result ZIP is enough.
-dataset = OUT.parent.parent / "dataset"
-pairs = pd.read_csv(dataset / "pairs.csv").set_index("pair_id")
-SHOWN = (("school_standard", "school"), ("building_standard", "building"), ("river_standard", "river"),
-         ("facade_challenging", "facade"))
-for pair, short in SHOWN:
-    for side in ("a", "b"):
-        with Image.open(dataset / pairs.loc[pair, side]) as im:
-            ImageOps.fit(im.convert("RGB"), (1920, 1080), method=Image.Resampling.LANCZOS).save(FIG / f"tmp_{side}.png")
-        save(FIG / f"tmp_{side}.png", f"input_{short}_{side}", 900); (FIG / f"tmp_{side}.png").unlink()
-    a, b = Image.open(FIG / f"input_{short}_a.jpg"), Image.open(FIG / f"input_{short}_b.jpg")
-    both = Image.new("RGB", (a.width * 2 + 20, a.height), "white"); both.paste(a, (0, 0)); both.paste(b, (a.width + 20, 0))
-    both.save(FIG / f"input_{short}.jpg", quality=88)
-for pair, short in SHOWN:
-    folder = OUT / pair / "medium" / f"v{last}"
-    name = short.capitalize() + "Inliers"
-    if not (folder / "metrics.json").is_file():
-        macros[name] = "--"; continue
-    save(folder / "panorama.png", f"pano_{short}")
-    m = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
-    macros[name] = f"{m['inliers']}/{m['matches']}"
+def ratio(a, b):
+    return a / b
 
-# ---- numbers
-checks = [c for v in versions[1:] for c in json.loads((OUT / f"checks_v{v}.json").read_text())]
-correct = pd.read_csv(OUT / "correctness.csv")
-macros["CorrectPass"] = str(sum(c["pass"] for c in checks) + int(correct["pass"].sum()))
-macros["CorrectTotal"] = str(len(checks) + len(correct))
-mae4 = [c["image_mae"] for c in checks if c["version"] == 4] + list(correct[correct.version == 4].image_mae)
-macros["MaxMaeVfour"] = f"{max(mae4):.3f}"
-env = json.loads((OUT / "environment.json").read_text(encoding="utf-8"))
-macros["GPU"] = env["gpu"].split(",")[0].replace("NVIDIA ", "")
-macros["VzeroFourK"] = fmt(agg.loc["large", 0], 0)
-macros["VzeroPtwoPct"] = f"{100 * v0.p2_ms / v0.sum():.0f}"
-macros["VzeroPsixPct"] = f"{100 * v0.p6_ms / v0.sum():.0f}"
-macros["VoneSpeedupFourK"] = f"{agg.loc['large', 0] / agg.loc['large', 1]:.1f}"
-macros["BestSpeedupFourK"] = f"{agg.loc['large', 0] / agg.loc['large', last]:.0f}"
-v5 = stage_mean.loc[("large", last)]
-macros["KernelPctVfive"] = f"{100 * v5[STAGES].sum() / v5.e2e_ms:.0f}"
-target = {2: "p2_ms", 3: "p5_ms", 4: "p6_ms", 5: "p2_ms"}
-for v, word in ((2, "Two"), (3, "Three"), (4, "Four"), (5, "Five")):
-    before, after = stage_mean.loc[("large", v - 1)], stage_mean.loc[("large", v)]
-    macros[f"Opt{word}Before"] = fmt(before[target[v]])
-    macros[f"Opt{word}After"] = fmt(after[target[v]])
-    macros[f"Opt{word}Prev"] = f"{agg.loc['large', v - 1] / agg.loc['large', v]:.2f}"
-    macros[f"Opt{word}Frac"] = f"{100 * before[target[v]] / before.e2e_ms:.1f}"
-facade = {r: json.loads((OUT / "facade_challenging" / r / f"v{last}" / "metrics.json").read_text(encoding="utf-8"))
-          for r in RES if (OUT / "facade_challenging" / r / f"v{last}" / "metrics.json").is_file()}
-macros["FacadeByRes"] = ", ".join(f"{RES[r]}: {m['inliers']}/{m['matches']}" for r, m in facade.items()) or "--"
-(FIG / "numbers.tex").write_text("".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items()), encoding="utf-8")
-print("\n".join(f"{k} = {v}" for k, v in macros.items()))
+
+def style(ax, ylabel=None):
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.grid(axis="y", alpha=0.25, linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.tick_params(length=3, width=0.6)
+    if ylabel:
+        ax.set_ylabel(ylabel)
+
+
+def save(fig, name):
+    fig.savefig(FIG / name)
+    plt.close(fig)
+
+
+def figure(width_cm, height_cm, **kw):
+    return plt.subplots(figsize=(width_cm * CM, height_cm * CM), constrained_layout=True, **kw)
+
+
+def legend_above(ax, ncol, **kw):
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=ncol, frameon=False, borderaxespad=0.2,
+              handlelength=1.2, columnspacing=1.0, handletextpad=0.4, **kw)
+
+
+# ---- Kích thước ô chứa trên slide 16:9 (textwidth 15.1 cm, vùng nội dung ≈ 7.9 cm) ------------------------
+SIDE = (8.75, 5.6)      # slide V0–V7: hình ≈ 58% bề rộng
+WIDE_SPEEDUP = (9.2, 6.4)
+VALUE = {"fontsize": 14, "fontweight": "bold", "color": HCMUS_DARK}
+STAGE_NAME = {"p2_ms": "P2", "p3_ms": "P3", "p5_ms": "P5", "p6_ms": "P6", "alloc_path_ms": ""}
+
+
+def style(ax, ylabel=None):
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.grid(axis="y", alpha=0.15, linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.tick_params(length=4, width=0.8)
+    if ylabel:
+        ax.set_ylabel(ylabel)
+
+
+def save(fig, name):
+    fig.savefig(FIG / name)
+    plt.close(fig)
+
+
+def figure(size, **kw):
+    return plt.subplots(figsize=(size[0] * CM, size[1] * CM), constrained_layout=True, **kw)
+
+
+def legend_above(ax, ncol):
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=ncol, frameon=False, borderaxespad=0.1,
+              handlelength=1.1, columnspacing=1.2, handletextpad=0.4)
+
+
+def stage_figure(k):
+    """Cột nhóm thời gian stage mục tiêu của V(k−1) và Vk ở 3 mức, nhãn ×tăng tốc trên mỗi cặp."""
+    column = fs.TARGET_STAGE[k]
+    before, after = MEAN[k - 1][column].to_numpy(), MEAN[k][column].to_numpy()
+    fig, ax = figure(SIDE)
+    x, w = np.arange(len(LEVELS)), 0.38
+    ax.bar(x - w / 2, before, w, color=fs.VERSION_COLORS[k - 1], label=f"V{k - 1}", **EDGE)
+    ax.bar(x + w / 2, after, w, color=fs.VERSION_COLORS[k], label=f"V{k}", **EDGE)
+    speed = before / after
+    for xi, top, s in zip(x, np.maximum(before, after), speed):
+        ax.annotate(f"×{s:.1f}", (xi, top), xytext=(0, 4), textcoords="offset points", ha="center", va="bottom", **VALUE)
+    ax.set_xticks(x, [LABEL[r] for r in LEVELS])
+    ax.set_ylim(0, max(before.max(), after.max()) * 1.3)
+    style(ax, f"{STAGE_NAME[column]} (ms)" if STAGE_NAME[column] else "Cấp phát + output (ms)")
+    legend_above(ax, 2)
+    save(fig, f"fig_v{k}.pdf")
+    for r, s, b, a in zip(LEVELS, speed, before, after):
+        note(f"fig_v{k}: {column} {LABEL[r]} V{k-1} {b:.2f} → V{k} {a:.2f} ms, ×{s:.1f}")
+
+
+def fig_v0():
+    m = MEAN[0]
+    p2 = (m.p2_ms / m.e2e_ms * 100).to_numpy()
+    fig, ax = figure(SIDE)
+    x = np.arange(len(LEVELS))
+    ax.bar(x, p2, 0.72, color=HCMUS_BLUE, label="P2", **EDGE)
+    ax.bar(x, 100 - p2, 0.72, bottom=p2, color="#D5D8DD", label="Các stage khác", **EDGE)
+    for xi, v in zip(x, p2):
+        ax.text(xi, v / 2, f"{v:.1f}%", ha="center", va="center", color="white", fontsize=14, fontweight="bold")
+    ax.set_xticks(x, [LABEL[r] for r in LEVELS])
+    ax.set_ylim(0, 100)
+    ax.set_yticks([0, 25, 50, 75, 100])
+    style(ax, "% E2E")
+    legend_above(ax, 2)
+    save(fig, "fig_v0.pdf")
+    for r, v in zip(LEVELS, p2):
+        note(f"fig_v0: {LABEL[r]} E2E {m.loc[r, 'e2e_ms']:.2f} ms, P2 {m.loc[r, 'p2_ms']:.2f} ms = {v:.1f}%")
+
+
+def fig_v1():
+    speed = (MEAN[0].e2e_ms / MEAN[1].e2e_ms).to_numpy()
+    fig, ax = figure(SIDE)
+    x = np.arange(len(LEVELS))
+    ax.bar(x, speed, 0.55, color=fs.VERSION_COLORS[1], **EDGE)
+    for xi, s in zip(x, speed):
+        ax.annotate(f"×{s:.1f}", (xi, s), xytext=(0, 4), textcoords="offset points", ha="center", va="bottom", **VALUE)
+    ax.set_xticks(x, [LABEL[r] for r in LEVELS])
+    ax.set_ylim(0, speed.max() * 1.25)
+    style(ax, "Speedup so V0 (×)")
+    save(fig, "fig_v1.pdf")
+    for r, s in zip(LEVELS, speed):
+        note(f"fig_v1: {LABEL[r]} V0 {MEAN[0].loc[r, 'e2e_ms']:.2f} ms, V1 {MEAN[1].loc[r, 'e2e_ms']:.2f} ms, ×{s:.1f}")
+
+
+def fig_summary_speedup():
+    """Speedup E2E tích luỹ so V0 (slide 13 và phụ lục A0)."""
+    fig, ax = figure(WIDE_SPEEDUP)
+    versions = list(fs.GPU_VERSIONS)
+    for r in LEVELS:
+        values = [MEAN[0].loc[r, "e2e_ms"] / MEAN[v].loc[r, "e2e_ms"] for v in versions]
+        ax.plot(versions, values, marker="o", markersize=5, color=SHADES[r], linewidth=1.8, label=LABEL[r],
+                markeredgecolor="#333333", markeredgewidth=0.6)
+        ax.annotate(f"×{values[-1]:.1f}", (versions[-1], values[-1]), xytext=(8, 0), textcoords="offset points",
+                    ha="left", va="center", **VALUE)
+        note(f"fig_summary_speedup: {LABEL[r]} " + ", ".join(f"V{v} ×{s:.1f}" for v, s in zip(versions, values))
+             + "; E2E " + ", ".join(f"V{v} {MEAN[v].loc[r, 'e2e_ms']:.2f}" for v in fs.VERSIONS))
+    ax.set_xticks(versions, [f"V{v}" for v in versions])
+    ax.set_xlim(0.7, 8.1)
+    ax.set_ylim(0, 245)
+    style(ax, "Speedup so V0 (×)")
+    legend_above(ax, 3)
+    save(fig, "fig_summary_speedup.pdf")
+
+
+SCENES = {"school_standard": "Tòa F, HCMUS cơ sở 2", "building_standard": "VNG Campus",
+          "river_standard": "Cầu Phú Mỹ", "night_challenging": "KTX ĐHQG khu B (challenge)"}
+
+
+def input_image(pair, side, size=(1920, 1080)):
+    """Ảnh đầu vào ở 1080p, cắt giữa 16:9 như prepare_dataset() của notebook."""
+    pairs = pd.read_csv(ROOT / "dataset/pairs.csv", keep_default_na=False).set_index("pair_id")
+    with Image.open(ROOT / "dataset" / pairs.loc[pair, side]) as original:
+        image = ImageOps.exif_transpose(original).convert("RGB")
+    return ImageOps.fit(image, size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+
+
+def fig_dataset():
+    # Lưới 2 × 2 cặp ảnh rộng ≈ 96% \textwidth (14.5 cm); nhãn cách ảnh 0.15 cm; khe giữa hai hàng 0.7 cm.
+    width, gap, pair_gap, label_h, row_gap = 14.5, 0.08, 0.35, 0.55, 0.7
+    image_w = (width - pair_gap - 2 * gap) / 4
+    image_h = image_w * 9 / 16
+    height = 2 * (image_h + label_h) + row_gap
+    fig = plt.figure(figsize=(width * CM, height * CM))
+    for n, pair in enumerate(SCENES):
+        row, col = divmod(n, 2)
+        x0 = col * (2 * image_w + gap + pair_gap)
+        y0 = height - (row + 1) * (image_h + label_h) - row * row_gap
+        for s, side in enumerate("ab"):
+            thumb = input_image(pair, side).resize((800, 450), Image.Resampling.LANCZOS)
+            ax = fig.add_axes([(x0 + s * (image_w + gap)) / width, (y0 + label_h) / height, image_w / width, image_h / height])
+            ax.imshow(np.asarray(thumb))
+            ax.set_xticks([])
+            ax.set_yticks([])
+            for spine in ax.spines.values():
+                spine.set_linewidth(0.5)
+                spine.set_color("#555555")
+        fig.text((x0 + image_w + gap / 2) / width, (y0 + label_h - 0.15) / height, SCENES[pair], ha="center", va="top",
+                 fontsize=11)
+    fig.savefig(FIG / "fig_dataset.pdf", dpi=200)
+    plt.close(fig)
+    note(f"fig_dataset: {width}×{height:.2f} cm")
+
+
+def fig_gallery():
+    """Ba panorama V7 1080p: hai ở hàng trên, một lớn hơn ở giữa hàng dưới (lấp vùng nội dung); không chữ trong ảnh."""
+    pairs = ["school_standard", "building_standard", "river_standard"]
+    width, top_w, bottom_w, gap, aspect = 15.1, 7.45, 9.6, 0.2, 2.6
+    top_h, bottom_h = top_w / aspect, bottom_w / aspect
+    height = top_h + gap + bottom_h
+    fig = plt.figure(figsize=(width * CM, height * CM))
+    boxes = [(0, bottom_h + gap, top_w, top_h), (top_w + gap, bottom_h + gap, top_w, top_h),
+             ((width - bottom_w) / 2, 0, bottom_w, bottom_h)]
+    for (x0, y0, cell_w, cell_h), pair in zip(boxes, pairs):
+        with Image.open(OUT / pair / "medium/v7/panorama.png") as image:
+            pano = image.convert("RGB")
+        w, h = pano.size
+        note(f"fig_gallery: {pair} 1080p V7 panorama {w}×{h}")
+        pano = pano.resize((1200, round(1200 * h / w)), Image.Resampling.LANCZOS)
+        ax = fig.add_axes([x0 / width, y0 / height, cell_w / width, cell_h / height])
+        ax.imshow(np.asarray(pano))
+        ax.axis("off")
+    fig.savefig(FIG / "fig_gallery.pdf", dpi=200)
+    plt.close(fig)
+
+
+def fig_night():
+    pair, resolution = "night_challenging", "medium"
+    folder = OUT / pair / resolution / "v0"
+    metrics = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
+    trace = json.loads((folder / "trace.json").read_text(encoding="utf-8"))
+    width, height = fs.SIZES[resolution]
+    inliers = fs.inlier_points(metrics, trace, width)
+    matched = {side: sorted({m[k] for m in trace["matches"]}) for k, side in enumerate("ab")}
+    fig_w, img_w, gap, legend_h = 14.2, 7.0, 0.2, 0.7
+    img_h = img_w * 9 / 16
+    fig = plt.figure(figsize=(fig_w * CM, (img_h + legend_h) * CM))
+    handles = []
+    for s, side in enumerate("ab"):
+        ax = fig.add_axes([s * (img_w + gap) / fig_w, legend_h / (img_h + legend_h), img_w / fig_w, img_h / (img_h + legend_h)])
+        image = np.asarray(input_image(pair, side, (width, height)), dtype=np.float32)
+        ax.imshow(np.clip(image * fs.DISPLAY_GAIN, 0, 255).astype(np.uint8)[::2, ::2], extent=(0, width, height, 0))
+        points = np.array([k[:2] for k in trace[side]], dtype=float).reshape(-1, 2)
+        chosen = np.array([trace[side][i][:2] for i in matched[side]], dtype=float).reshape(-1, 2)
+        h1 = ax.scatter(points[:, 0], points[:, 1], s=11, facecolors="none", edgecolors="#00BFFF", linewidths=0.8)
+        h2 = ax.scatter(chosen[:, 0], chosen[:, 1], s=40, facecolors="none", edgecolors="#FF8C00", linewidths=1.3)
+        if side == "a":
+            h3 = ax.scatter(inliers[:, 0], inliers[:, 1], s=50, marker="x", color="#FF1493", linewidths=1.6)
+            handles = [h1, h2, h3]
+        ax.set_xlim(0, width)
+        ax.set_ylim(height, 0)
+        ax.axis("off")
+        note(f"fig_night: ảnh {side.upper()} 1080p: {len(points)} keypoint, {len(chosen)} có match")
+    note(f"fig_night: inlier của H bị từ chối trên A: {len(inliers)}")
+    fig.legend(handles, ["keypoint", "có match", "inlier"], loc="lower center", ncol=3, frameon=False,
+               fontsize=12, handletextpad=0.2, columnspacing=1.2, bbox_to_anchor=(0.5, -0.04))
+    fig.savefig(FIG / "fig_night.pdf", dpi=200)
+    plt.close(fig)
+
+
+def main():
+    for stale in ("fig_v0_breakdown.pdf", "fig_v1_speedup.pdf", "fig_summary_e2e.pdf", "fig_v7_breakdown.pdf"):
+        (FIG / stale).unlink(missing_ok=True)  # hình của bản slide trước, không còn được tham chiếu
+    fig_dataset()
+    fig_v0()
+    fig_v1()
+    for k in range(2, 8):
+        stage_figure(k)
+    fig_summary_speedup()
+    fig_gallery()
+    fig_night()
+    (FIG / "numbers.txt").write_text("\n".join(LOG) + "\n", encoding="utf-8")
+    print(f"Font: {FAMILY}")
+    print("\n".join(LOG))
+
+
+if __name__ == "__main__":
+    main()

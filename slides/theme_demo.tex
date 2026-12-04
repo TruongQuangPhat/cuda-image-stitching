@@ -1,0 +1,36 @@
+% Kiểm tra theme HCMUS (không thuộc main.tex). Build: latexmk -xelatex theme_demo.tex
+\documentclass[aspectratio=169,12pt]{beamer}
+\usetheme{HCMUS}
+\footleft{Nhóm 09 — CSC14120}
+\title{Ghép ảnh panorama\\song song bằng CUDA}
+\group{Nhóm 09}
+\members{\begin{tabular*}{0.5\paperwidth}{@{}l@{\extracolsep{\fill}}r@{}}Trương Quang Phát & 23120318\\ Châu Huỳnh Phúc & 23120329\\ Huỳnh Tấn Phước & 23120334\end{tabular*}}
+\course{CSC14120 — Lập trình song song · Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM}
+\begin{document}
+\begin{frame}[plain]\titlepage\end{frame}
+\begin{frame}{Block và danh sách — tiếng Việt: ắ ằ ẳ ẵ ặ ỗ ữ ự ỹ Đ}
+\begin{columns}[T]
+\column{0.48\textwidth}
+\begin{itemize}
+\item Mục thứ nhất có số \num{214.2}
+\item Mục thứ hai
+\end{itemize}
+\begin{enumerate}
+\item Bước một
+\item Bước hai
+\end{enumerate}
+\column{0.48\textwidth}
+\begin{block}{Block}Nội dung block.\end{block}
+\begin{alertblock}{Alert block}Nội dung cảnh báo.\end{alertblock}
+\begin{exampleblock}{Example block}Nội dung ví dụ.\end{exampleblock}
+\end{columns}
+\end{frame}
+\begin{frame}[fragile]{Code}
+\begin{lstlisting}
+__global__ void k(int* a) { // comment
+  a[threadIdx.x] = __popc(a[threadIdx.x]);
+}
+\end{lstlisting}
+\end{frame}
+\thankyouframe{Cảm ơn thầy và các bạn đã lắng nghe}
+\end{document}

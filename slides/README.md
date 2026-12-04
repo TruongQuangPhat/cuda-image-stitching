@@ -2,17 +2,20 @@
 
 ```text
 slides/
-├── main.tex          # preamble, theme metropolis, font TeX Gyre Heros (hỗ trợ tiếng Việt)
-├── sections/         # 01_problem, 02_versions, 03_results, 04_conclusion
-├── make_figures.py   # sinh figures/ từ ../output/final (số đo thật của lần chạy notebook)
-└── figures/          # hình, bảng speedup, numbers.tex (được sinh, không sửa tay)
+├── main.tex               # preamble, trang tiêu đề, thứ tự section
+├── beamerthemeHCMUS.sty   # theme tự viết (xcolor/tikz), phỏng theo khung Madrid của template giảng viên
+├── theme_demo.tex         # trang thử theme (không thuộc main.tex)
+├── sections/              # 01_problem (slide 2–4), 02_baseline (V0–V1), 03_versions (V2–V7), 04_results (tổng hợp, kết quả ghép, failure), 05_conclusion (kết luận, cảm ơn)
+├── make_figures.py        # sinh figures/*.pdf từ ../output/final (kết quả chốt của Group09_Final.ipynb)
+├── figures/               # hình PDF vector; numbers.txt ghi số dùng trong hình (không commit)
+└── script.md              # kịch bản nói theo slide, người trình bày và thời lượng
 ```
 
-Build (MiKTeX hoặc TeX Live, cần `metropolis`, `tex-gyre`):
+Build (TeX Live/TinyTeX/MiKTeX với XeLaTeX, `beamer`, `appendixnumberbeamer`, `tex-gyre`, `listings`; font code DejaVu Sans Mono):
 
 ```bash
-python make_figures.py
-latexmk -xelatex main.tex   # hoặc: xelatex main.tex (chạy 2 lần) nếu máy không có Perl
+python slides/make_figures.py         # cần output/final/ (giải nén Group09_Final.zip) và dataset/raw/
+cd slides && latexmk -xelatex main.tex && mv main.pdf Group09_Slides.pdf
 ```
 
-Mọi con số trên slide là macro trong `figures/numbers.tex`, nên chạy lại notebook rồi `make_figures.py` là slide tự cập nhật.
+17 slide, footline ghi số trang hiện tại. Hình được sinh đúng kích thước ô trên slide 16:9, 12pt (scale 1; chữ trục và legend 11–12 pt, nhãn giá trị 14 pt). Đổi sang 4:3 cần sửa `aspectratio` trong `main.tex` và các kích thước cm trong `make_figures.py`.
