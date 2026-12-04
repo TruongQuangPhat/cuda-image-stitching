@@ -12,7 +12,7 @@
 * **Bằng chứng:** `pipeline.cpp:103-174`; `final_support.py:399-457`; Đề bài Section 3.4.
 
 ## Câu 3: Why is V2 faster than V1?
-* **Trả lời gợi ý:** Ở `V1`, sau `fast` và `harrisNms`, mỗi octave gọi `thrust::sequence` và `thrust::sort` trên **toàn bộ $W\times H$ pixel** (ví dụ ở 4K là hơn 8,29 triệu phần tử ở octave 0), dù phần lớn pixel có `response = -FLT_MAX`. `V2` thêm kernel `compactCorners` dùng `atomicAdd` nén chỉ những pixel hợp lệ (`response != -FLT_MAX`) vào đầu mảng `indices`, D2H một scalar `candidate_count` và chỉ gọi `sortRange` trên đúng `candidate_count` phần tử. Khối lượng sort giảm theo tỉ lệ corner/pixel nên P2 ở 4K giảm từ `94.91` xuống `43.57 ms` (**×2.2**). Thứ tự vẫn tất định nhờ comparator `ResponseOrder` phá vỡ hòa bằng `a < b`.
+* **Trả lời gợi ý:** Ở `V1`, sau `fast` và `harrisNms`, mỗi octave gọi `thrust::sequence` và `thrust::sort` trên **toàn bộ $W\times H$ pixel** (ví dụ ở 4K là hơn 8,29 triệu phần tử ở octave 0), dù phần lớn pixel có `response = -FLT_MAX`. `V2` thêm kernel `compactCorners` dùng `atomicAdd` nén chỉ những pixel hợp lệ (`response != -FLT_MAX`) vào đầu mảng `indices`, D2H một scalar `candidate_count` và chỉ gọi `sortRange` trên đúng `candidate_count` phần tử. Khối lượng sort giảm theo tỉ lệ corner/pixel nên P2 ở 4K giảm từ `91.39` xuống `43.55 ms` (**×2.1**). Thứ tự vẫn tất định nhờ comparator `ResponseOrder` phá vỡ hòa bằng `a < b`.
 * **Bằng chứng:** `cuda_stitching.cu:325-334`, `L678-687`; `Group09_Final.ipynb` Cell `[25]`.
 
 ## Câu 4: Why can V4 introduce a small MAE?
@@ -20,11 +20,11 @@
 * **Bằng chứng:** `cuda_stitching.cu:617-651`; `Group09_Final.ipynb` Cell `[43]`, `[46]`.
 
 ## Câu 5: Why is persistent memory useful?
-* **Trả lời gợi ý:** Ở `V4`, kernel đã thu gọn còn `30.84 ms` ở 4K, nên chi phí cấp phát và truyền dữ liệu ngoài kernel nổi lên chiếm **43.6% E2E** (`32.51 ms`): `116` lần `cudaMalloc/cudaFree` mỗi lượt (`2.03 ms`), cấp phát + zero-fill `std::vector` trên host (`20.84 ms`), và D2H qua bộ nhớ pageable (`9.64 ms`). `V5` giữ một `Workspace` bền qua các lần gọi (`Arena` bump-pointer + `ThrustScratch` + `panorama_` tái dùng + `cudaMallocHost` pinned output), đưa số lần cấp phát ở các lượt đo về **0**, rút `host_output_ms` từ `20.84` xuống `0.00009 ms` và giảm `d2h_ms` từ `9.64` xuống `3.44 ms` nhờ DMA trực tiếp không qua staging. Đánh đổi là lần gọi đầu (`cold_e2e_ms = 74.40 ms`) gánh chi phí cấp phát, nên tối ưu phát huy mạnh nhất khi xử lý nhiều cặp ảnh liên tiếp.
+* **Trả lời gợi ý:** Ở `V4`, kernel đã thu gọn còn `28.58 ms` ở 4K, nên chi phí cấp phát và truyền dữ liệu ngoài kernel nổi lên chiếm **44.3% E2E** (`31.55 ms`): `116` lần `cudaMalloc/cudaFree` mỗi lượt (`1.95 ms`), cấp phát + zero-fill `std::vector` trên host (`20.23 ms`), và D2H qua bộ nhớ pageable (`9.37 ms`). `V5` giữ một `Workspace` bền qua các lần gọi (`Arena` bump-pointer + `ThrustScratch` + `panorama_` tái dùng + `cudaMallocHost` pinned output), đưa số lần cấp phát ở các lượt đo về **0**, rút `host_output_ms` từ `20.23` xuống `8.04e-05 ms` và giảm `d2h_ms` từ `9.37` xuống `3.45 ms` nhờ DMA trực tiếp không qua staging. Đánh đổi là lần gọi đầu (`cold_e2e_ms = 79.90 ms`) gánh chi phí cấp phát, nên tối ưu phát huy mạnh nhất khi xử lý nhiều cặp ảnh liên tiếp.
 * **Bằng chứng:** `cuda_stitching.cu:31-228`, `L759-778`, `L856-865`; `Group09_Final.ipynb` Cells `[48]`, `[55]`, `[57]`.
 
 ## Câu 6: Why does One Warp per Keypoint help?
-* **Trả lời gợi ý:** Số keypoint tối đa mỗi ảnh bị chặn bởi `kMaxFeatures = 2000`. Do đó ở `V1`–`V5`, kernel `describe` (1 thread/keypoint) chỉ launch tối đa 2.000 threads (trong đó từng octave còn ít hơn nữa), không đủ tạo độ song song che trễ bộ nhớ và khiến P3 không giảm theo độ phân giải (5.92 ms = 28.4% E2E ở 720p). `V6` (`describeWarp`) giao **1 warp (32 lanes) cho mỗi keypoint**, tăng số thread lên **32×** (`500` blocks × `128` threads): 31 lane cộng 31 cột moments song song và dùng `__shfl_down_sync` + `__shfl_sync` (không cần shared memory), rồi 32 lanes đánh giá song song 32 phép so sánh mỗi vòng và đóng gói trực tiếp bằng `__ballot_sync`. Nhờ đó P3 tăng **×3.3** ở 720p (`5.92 → 1.81 ms`).
+* **Trả lời gợi ý:** Số keypoint tối đa mỗi ảnh bị chặn bởi `kMaxFeatures = 2000`. Do đó ở `V1`–`V5`, kernel `describe` (1 thread/keypoint) chỉ launch tối đa 2.000 threads (trong đó từng octave còn ít hơn nữa), không đủ tạo độ song song che trễ bộ nhớ và khiến P3 không giảm theo độ phân giải (5.97 ms = 28.1% E2E ở 720p). `V6` (`describeWarp`) giao **1 warp (32 lanes) cho mỗi keypoint**, tăng số thread lên **32×** (`500` blocks × `128` threads): 31 lane cộng 31 cột moments song song và dùng `__shfl_down_sync` + `__shfl_sync` (không cần shared memory), rồi 32 lanes đánh giá song song 32 phép so sánh mỗi vòng và đóng gói trực tiếp bằng `__ballot_sync`. Nhờ đó P3 tăng **×3.8** ở 720p (`5.97 → 1.56 ms`).
 * **Bằng chứng:** `cuda_stitching.cu:396-432`, `L698`; `Group09_Final.ipynb` Cells `[60]`, `[67]`, `[68]`.
 
 ## Câu 7: Why does V7 still run Jacobi on Thread 0?
@@ -32,9 +32,9 @@
 * **Bằng chứng:** `cuda_stitching.cu:562-607`; `geometry.h:78-112`, `L148-182`.
 
 ## Câu 8: Why does speedup increase at 4K?
-* **Trả lời gợi ý:** Speedup tăng từ `79.8×` (720p) lên `161.1×` (1080p) và `227.4×` (4K) **không phải vì GPU chạy nhanh hơn ở 4K** (`41.81 ms` > `14.82 ms`), mà vì tỉ lệ tăng chi phí của CPU lớn hơn rất nhiều so với GPU khi số pixel tăng 9×:
-  1. Trên **CPU V0**, các stage theo pixel (`P1`, `P2`, `P6`) chiếm phần áp đảo (88.9% E2E ở 4K) nên thời gian V0 tăng từ `1.18 s` lên `9.51 s` (~8×).
-  2. Trên **GPU V7**, các stage có khối lượng cố định (`P3`, `P4`, `P5` bị chặn bởi 2.000 KPs / 2.000 hypotheses) và launch overhead tạo một mức sàn ~7.1 ms ở 720p; khi lên 1080p chi phí pixel tăng thêm rất ít nên E2E gần như phẳng (`14.82 → 15.14 ms`), và đến 4K E2E tăng lên `41.81 ms` (~2.8× so với 720p), chậm hơn nhiều so với mức tăng ~8× của CPU.
+* **Trả lời gợi ý:** Speedup tăng từ `66.3×` (V7 ở 720p; V6 đạt `71.0×`) lên `145.4×` (1080p) và `214.2×` (4K) **không phải vì GPU chạy nhanh hơn ở 4K** (`40.35 ms` > `16.19 ms`), mà vì tỉ lệ tăng chi phí của CPU lớn hơn rất nhiều so với GPU khi số pixel tăng 9×:
+  1. Trên **CPU V0**, các stage theo pixel (`P1`, `P2`, `P6`) chiếm phần áp đảo (88.7% E2E ở 4K) nên thời gian V0 tăng từ `1.07 s` lên `8.64 s` (~8×).
+  2. Trên **GPU V7**, các stage có khối lượng cố định (`P3`, `P4`, `P5` bị chặn bởi 2.000 KPs / 2.000 hypotheses) và launch overhead tạo một mức sàn ~7.9 ms ở 720p (`5.1–7.9 ms` trên 3 mức); khi lên 1080p chi phí pixel tăng thêm rất ít nên E2E gần như phẳng (`16.19 → 15.46 ms`), và đến 4K E2E tăng lên `40.35 ms` (~2.5× so với 720p), chậm hơn nhiều so với mức tăng ~8× của CPU.
 * **Bằng chứng:** `Group09_Final.ipynb` Cells `[8]`, `[75]`, `[80]`, `[83]`.
 
 ## Câu 9: Why does `night_challenging` fail?
@@ -42,9 +42,9 @@
 * **Bằng chứng:** `Group09_Final.ipynb` Cells `[88]`–`[91]`; `geometry.h:269-272`.
 
 ## Câu 10: Why do some optimized versions occasionally have slightly worse E2E mean?
-* **Trả lời gợi ý:** Cell `[82]` (`noise`) thống kê cả 7 trường hợp bản sau có E2E mean cao hơn bản trước. Có hai nguyên nhân đã được chứng minh bằng dữ liệu:
-  1. **Dao động giữa các lượt đo / tiến trình trên GPU dùng chung:** Ở các ca byte-identical giữa `V6` và `V5` (`building/720p`, `school/1080p`, `school/4K`), stage mục tiêu `p3_ms` thực tế giảm mạnh (ví dụ `6.54 → 4.44 ms`), và `min E2E` của V6 vẫn thấp hơn V5 (`37.26 vs 38.82 ms`), nhưng giá trị `mean` bị kéo lên bởi vài lượt outlier ở `p2_ms` (stage không đổi) khiến `std` tăng.
-  2. **Nhiễu ở stage không sửa:** Ở `V7` (`building/4K`, `river/720p`), `p5_ms` vẫn giảm (`3.94 → 3.44 ms`, `5.64 → 4.82 ms`), nhưng `p2_ms` dao động tăng `+2.19 ms` và `+1.15 ms`; tương tự `V4` (`building/720p, 1080p`) có `p6_ms` giảm ~14× (`5.60 → 0.41 ms`) nhưng các stage trước P6 biến động nhẹ.
+* **Trả lời gợi ý:** Cell `[82]` (`noise`) thống kê cả **9 trường hợp** bản sau có E2E mean cao hơn bản trước (ví dụ ở 720p V7 `16.19 ms` vs V6 `15.11 ms`). Có hai nguyên nhân đã được chứng minh bằng dữ liệu:
+  1. **Dao động giữa các lượt đo / tiến trình trên GPU dùng chung:** Ở ca byte-identical `V6 vs V5` trên `school_standard/4K`, `p3_ms` thực tế giảm mạnh (`6.43 → 3.93 ms`) và `min E2E` của V6 vẫn thấp hơn V5 (`37.02 vs 38.37 ms`), nhưng giá trị `mean` bị kéo lên (`45.10 vs 41.74 ms`) bởi dao động ở `p2_ms` (`+2.90 ms`).
+  2. **Nhiễu ở stage không sửa:** Ở 4 cấu hình của `V7 vs V6` (`river_standard/4K`, `river_standard/720p`, `school_standard/1080p`, `school_standard/720p`), thành phần tăng nhiều nhất là `p2_ms` (stage V7 không sửa), trong khi `p5_ms` vẫn giảm ở 3 cấu hình (`4.69 → 3.44 ms`, `5.77 → 4.71 ms`, `3.07 → 2.86 ms`); còn ở `building_standard/1080p` dù cột đổi nhiều nhất theo trị tuyệt đối là `p5_ms` (`3.15 → 2.50 ms`), phần E2E tăng nằm ở các stage V7 không sửa.
 * **Bằng chứng:** `Group09_Final.ipynb` Cells `[68]`, `[78]`, `[82]`, `[83]`; `final_support.py:1146-1190`.
 
 ---
@@ -54,5 +54,5 @@
 ### Câu 11: Vì sao `V5+` không tính bước copy từ pinned `host_panorama` sang `std::vector` vào `e2e_ms`?
 * **Trả lời gợi ý:** Tại mốc kết thúc `e2e_ms` ([cuda_stitching.cu:864](file:///Users/cyhapun/Documents/Lập%20trình%20song%20song/Final/cuda-image-stitching/src/cuda_stitching.cu#L864)), toàn bộ dữ liệu ảnh panorama đã được truyền DMA xong và nằm sẵn trong bộ nhớ host (tại con trỏ `host_panorama` cấp bằng `cudaMallocHost`) — hoàn toàn tương đương với mốc dữ liệu đã về tới host ở `V1`–`V4`. Việc sao chép tiếp vào `std::vector` trong `PipelineResult` chỉ phục vụ hàm `io::writeImage()` ghi file ra đĩa, vốn là thao tác I/O nằm ngoài phạm vi đo `e2e_ms` của mọi phiên bản. Nếu phần mềm gọi thư viện tiêu thụ trực tiếp buffer pinned thì không tốn bản sao này.
 
-### Câu 12: Vì sao `countFeatures<<<1,1>>>` ở `V7` 720p vẫn mất tới `1.064 ms` (`7.8%` kernel time)?
+### Câu 12: Vì sao `countFeatures<<<1,1>>>` ở `V7` 720p vẫn mất tới `1.072 ms` (`7.8%` kernel time)?
 * **Trả lời gợi ý:** `countFeatures` ([cuda_stitching.cu:358-362](file:///Users/cyhapun/Documents/Lập%20trình%20song%20song/Final/cuda-image-stitching/src/cuda_stitching.cu#L358-L362)) vẫn là kernel đơn luồng `<<<1,1>>>` từ `V1`, đọc tuần tự 2.000 struct `Feature` của ảnh A và 2.000 struct của ảnh B trên global memory để đếm `na, nb`. Nhóm giữ nguyên để không thêm bước đồng bộ phức tạp và đã đưa việc song song hóa các kernel còn tuần tự (`countFeatures`, `gather`) vào mục **Future Work**.

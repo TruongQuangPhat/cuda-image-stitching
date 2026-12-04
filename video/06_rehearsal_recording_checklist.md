@@ -49,7 +49,7 @@
 | 2 | Bốn phần bắt buộc đúng time allocation? | **PASS** (`4:45 / 7:30 / 7:15 / 5:00`) | Đều nằm đúng tâm của các khoảng `4–6 / 6–9 / 6–9 / 4–6` phút. |
 | 3 | Mỗi Scene có lời thoại đầy đủ? | **PASS** | Cả 24 Scenes đều có Full Narration chi tiết. |
 | 4 | Phân chia công việc theo đóng góp thực tế? | **PENDING** *(Chưa gán người)* | Kịch bản đang tách theo **4 Parts** (`01_part_1`..`04_part_4`); khi chia người cần đối chiếu bảng đóng góp trong `README.md`. |
-| 5 | Số liệu benchmark nhất quán với Notebook? | **PASS** | Mọi con số (`1183.52 / 2438.23 / 9508.83 ms`, `14.82 / 15.14 / 41.81 ms`, `79.8× / 161.1× / 227.4×`) khớp trực tiếp `Group09_Final.ipynb`. |
+| 5 | Số liệu benchmark nhất quán với Notebook? | **PASS** | Mọi con số (`1073.30 / 2247.44 / 8642.15 ms`, V6 `15.11` / V7 `16.19 / 15.46 / 40.35 ms`, `71.0× [V6] / 145.4× / 214.2× [V7]`) khớp trực tiếp `Group09_Final.ipynb` (`v-final @ 5b5be0c`). |
 | 6 | Phân biệt rõ E2E và Kernel Time? | **PASS** | Làm rõ ở Scene 14, Scene 16, Scene 18. |
 | 7 | Trình bày 4K upscale một cách trung thực? | **PASS** | Nêu rõ ngay tại Scene 3 và nhắc lại ở Scene 22 (`3 cặp standard 4K là LANCZOS upscaled`). |
 | 8 | Có đưa Failure Case vào không? | **PASS** | Dành trọn Scene 22 (`1:00`) phân tích định lượng `night_challenging`. |
