@@ -1,7 +1,7 @@
 # SCRIPT 1 — PHẦN 1: TỔNG QUAN BÀI TOÁN & PHƯƠNG PHÁP (SLIDE 1–4)
 
 > **Phạm vi:** `00:00–04:45` (**4 phút 45 giây** — yêu cầu đề bài: 4–6 phút)  
-> **Tài liệu chiếu trên màn hình:** 4 trang đầu của [slides/main.tex](file:///Users/cyhapun/Documents/Lập%20trình%20song%20song/Final/cuda-image-stitching/slides/main.tex) (`Group09_Slides.pdf`)  
+> **Tài liệu chiếu trên màn hình:** 4 trang đầu của [slides/main.tex](../slides/main.tex) (`Group09_Slides.pdf`)  
 > **Người trình bày:** 1 người nói xuyên suốt (xưng **`em`**, đại diện cho Nhóm 09)
 
 ---

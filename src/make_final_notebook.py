@@ -322,6 +322,11 @@ remark("failure case")
 md("""
 ## 9. Kết luận
 
+**Kết quả.**
+- Song song hoá đưa E2E ở 4K từ 8642.15 ms (V0) xuống 40.35 ms ở V7 (×214.2); ở 1080p V7 đạt 15.46 ms (×145.4); ở 720p V6 và V7 tương đương với 15.11 ms và 16.19 ms (×71.0 và ×66.3).
+- V1–V7 đạt mọi tiêu chí so với V0 trên 9 cấu hình standard; V5 giống V4 và V6 giống V5 từng byte.
+- `night_challenging` thất bại ở V0–V7 với cùng lý do; nguyên nhân nằm ở dữ liệu và mô hình homography, không ở song song hoá.
+
 **Bài học.**
 - Profiling quyết định thứ tự tối ưu: mỗi bản nhắm thành phần đứng đầu trong số đo của bản trước.
 - FP64 đắt trên GPU phổ thông: Harris bằng tổng số nguyên và render FP32 giảm thời gian kernel mà giữ kết quả.

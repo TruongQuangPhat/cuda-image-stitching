@@ -1,7 +1,7 @@
 # SCRIPT 2 — PHẦN 2–4: CHẠY TỪNG CELL & PHÂN TÍCH TRÊN `Group09_Final.ipynb`
 
 > **Phạm vi:** `04:45–24:30` (**19 phút 45 giây** — ghép sau `00:00–04:45` của Slide Phần 1 thành tròn **24 phút 30 giây**)  
-> **Hình thức thực hiện:** Mở **duy nhất 1 file [Group09_Final.ipynb](file:///Users/cyhapun/Documents/Lập%20trình%20song%20song/Final/cuda-image-stitching/Group09_Final.ipynb)** trên Google Colab (GPU **Tesla T4**), **KHÔNG mở Terminal, KHÔNG gõ thêm code ngoài, KHÔNG bấm `Run all`** — chỉ cuộn từ trên xuống dưới, giới thiệu từng mục và **bấm nút Play (▶) từng code cell một theo đúng thứ tự (`42/42` cell)**.
+> **Hình thức thực hiện:** Mở **duy nhất 1 file [Group09_Final.ipynb](../Group09_Final.ipynb)** trên Google Colab (GPU **Tesla T4**), **KHÔNG mở Terminal, KHÔNG gõ thêm code ngoài, KHÔNG bấm `Run all`** — chỉ cuộn từ trên xuống dưới, giới thiệu từng mục và **bấm nút Play (▶) từng code cell một theo đúng thứ tự (`42/42` cell)**.
 >
 > *Lưu ý khi quay:*
 > 1. **Cell đo `V0` (Mục 4 — `@title Đo V0`) chạy CPU mất khoảng 6–7 phút:** Bấm chạy để quay 5–10 giây thấy chương trình đang chạy thật, nói câu xin phép cắt đoạn chờ, rồi **cắt cảnh tới lúc chạy xong**. Các cell đo GPU (`V1–V7`) chỉ mất **15–25 giây** nên bấm chạy trước rồi vừa chờ vừa giải thích.
