@@ -1112,10 +1112,19 @@ def results():
     aggregate.index = [LABELS[r] for r in aggregate.index]
     speed = aggregate.rdiv(aggregate[0], axis=0)
     best = int(aggregate.mean().idxmin())
+    last = max(GPU_VERSIONS)
+    level_of = {label: r for r, label in LABELS.items()}
+    in_complete = data.set_index(["pair_id", "resolution"]).index.isin(complete.index)
+    level_parts = data[in_complete].groupby(["resolution", "version"])[PARTS].mean()
     print(SUMMARY)
     for level in aggregate.index:
         top = int(speed.loc[level].idxmax())
-        print(f"- {level}: nhanh nhất V{top}, E2E {aggregate.loc[level, top]:.2f} ms, ×{speed.loc[level, top]:.1f} so V0.")
+        r = level_of[level]
+        if top != last and block_tie(level_parts.loc[(r, top)], level_parts.loc[(r, last)], top, last):
+            print(f"- {level}: V{top} và V{last} tương đương ({aggregate.loc[level, top]:.2f} và "
+                  f"{aggregate.loc[level, last]:.2f} ms; chênh lệch nhỏ hơn độ lệch giữa hai block đo).")
+        else:
+            print(f"- {level}: nhanh nhất V{top}, E2E {aggregate.loc[level, top]:.2f} ms, ×{speed.loc[level, top]:.1f} so V0.")
     print(f"- Chart: {len(complete)} cấu hình thành công ở mọi version.")
     comparison_chart(aggregate, OUT / "comparison.png")
     comparable = data.set_index(["pair_id", "resolution"])
@@ -1132,6 +1141,36 @@ def results():
     display(selected.rename(columns=PART_LABELS).assign(**{"E2E": e2e.to_numpy()}))
     print("Bảng 3 — mean, min và std E2E (ms) trên các lượt đo của cùng cặp, mức và version.")
     display(means)
+
+
+def modified_parts(first, last):
+    """Cột PARTS mà ít nhất một bản trong V{first+1}..V{last} nhắm tới theo TARGET_STAGE (cột gộp mở thành cột con)."""
+    parts = set()
+    for k in range(first + 1, last + 1):
+        target = TARGET_STAGE.get(k)
+        if target:
+            parts.update(COMPOSITE.get(target, [target]))
+    return parts
+
+
+def block_tie(before, after, first, last):
+    """True khi V{last} chậm hơn V{first} theo E2E mean nhưng phần chậm hơn nằm trọn trong độ lệch giữa hai block đo.
+
+    Mỗi version chạy RUNS lượt liền nhau trong một block đo, dùng chung xung nhịp GPU, nhiệt độ và tải của máy:
+    trung bình làm mịn nhiễu giữa các lượt nhưng giữ độ lệch của cả block. Hai version đo ở hai block khác nhau, nên
+    Δ E2E = Δ thành phần các bản sau sửa (modified_parts) + Δ thành phần dùng chung. Thành phần dùng chung chạy cùng code
+    trên cùng dữ liệu, nên Δ của chúng là độ lệch giữa hai block; đây là tiêu chí noise() dùng cho kết luận
+    "lệch giữa hai block đo ở …, thành phần V{k} không sửa", áp lên mean theo mức.
+
+    Ngưỡng tường minh: Δ thành phần dùng chung ≥ Δ E2E > 0, tương đương thành phần được sửa không chậm hơn (Δ ≤ 0).
+    Khi đó phép đo không xếp hạng được hai bản. before và after là mean theo mức của các cột PARTS; tổng PARTS bằng E2E
+    vì overhead_other_ms là phần còn lại (with_overhead).
+    """
+    delta = (after - before)[PARTS]
+    changed = modified_parts(first, last)
+    shared = float(delta[[p for p in PARTS if p not in changed]].sum())
+    total = float(delta.sum())
+    return 0 < total <= shared
 
 
 def identical_output(pair, resolution, version):
@@ -1171,7 +1210,7 @@ def noise():
         elif in_target or target is None:
             verdict = f"chênh lệch thật do V{k}"
         else:
-            verdict = f"dao động ở {moved}, thành phần V{k} không sửa"
+            verdict = f"lệch giữa hai block đo ở {moved}, thành phần V{k} không sửa"
         notes.append(f"- {pair}/{LABELS[resolution]}, V{k} so V{k-1}: mean {b['mean']:.2f} vs {a['mean']:.2f} ms, "
                      f"min {b['min']:.2f} vs {a['min']:.2f} ms; Δ lớn nhất {moved} {delta[moved]:+.2f} ms"
                      + (f"; {target_change}." if target else "."))

@@ -73,13 +73,13 @@ V5 nhắm vào cấp phát và output. Ở lần gọi đầu, V5 cấp phát v�
 
 **Người nói:** Phát · **Thời lượng:** 0:45
 
-Sau V6, kernel chọn model trên một thread chiếm 19.5% thời gian kernel ở 720p. V7 chia P5 cho warp và block. Mỗi warp chấm điểm một hypothesis trên mọi match. Một block 256 thread chọn model tốt nhất bằng reduction, gom inlier và cộng ma trận refine song song; một thread giải hệ 9×9. P5 nhanh ×1.2 đến ×1.4. E2E 720p bằng ×0.9 so với V6 do dao động ở P2, stage V7 không sửa.
+Sau V6, kernel chọn model trên một thread chiếm 19.5% thời gian kernel ở 720p. V7 chia P5 cho warp và block. Mỗi warp chấm điểm một hypothesis trên mọi match. Một block 256 thread chọn model tốt nhất bằng reduction, gom inlier và cộng ma trận refine song song; một thread giải hệ 9×9. P5 nhanh ×1.2 đến ×1.4. E2E 720p bằng ×0.9 so với V6, nhưng phần chậm hơn nằm ở P2 đến P4, các stage V7 không sửa; đó là độ lệch giữa hai lần đo, slide sau phân tích kỹ.
 
 ## Slide 13 — Tổng hợp hiệu năng
 
 **Người nói:** Phúc · **Thời lượng:** 0:40
 
-Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản nhanh nhất ở mỗi mức. Ở 720p, V6 nhanh nhất với 15.11 ms, tức ×71.0. Ở 1080p, V7 đạt 15.46 ms, tức ×145.4. Ở 4K, V7 đạt 40.35 ms, tức ×214.2 so với V0. Ở 720p, V7 đạt 16.19 ms, tương đương V6; chênh lệch nằm ở P2 đến P4, các stage V7 không sửa.
+Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản có mean thấp nhất ở mỗi mức. Ở 1080p, V7 đạt 15.46 ms, tức ×145.4. Ở 4K, V7 đạt 40.35 ms, tức ×214.2 so với V0. Ở 720p, V6 đạt 15.11 ms và V7 đạt 16.19 ms; hai bản tương đương. Mỗi bản chạy 10 lượt liền nhau trong một lần đo riêng, nên trung bình khử nhiễu giữa các lượt nhưng không khử độ lệch chung của cả lần đo. P2 đến P4 của V6 và V7 dùng chung code và cho cùng keypoint, cùng match, vậy mà P2 tăng từ 4.834 lên 5.824 ms. Nsight đo cùng kernel trên cùng dữ liệu cũng lệch giữa hai lần đo: khoảng 4% ở 720p và 18 đến 23% ở 4K. Phần V7 sửa thì vẫn giảm: P5 từ 5.00 xuống 4.34 ms, khoảng 4% E2E, nhỏ hơn độ lệch đó. Vì vậy chênh lệch ở 720p đến từ lần đo, không từ V7.
 
 ## Slide 14 — Pipeline trên một cặp ảnh
 
