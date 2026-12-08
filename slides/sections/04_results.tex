@@ -10,18 +10,18 @@
     \column{0.37\textwidth}
     {\small\textbf{\color{hcmusDark}Bản nhanh nhất mỗi mức}\par}
     \vspace{0.4em}
-    {\small\renewcommand{\arraystretch}{1.2}\setlength{\tabcolsep}{3pt}%
+    {\footnotesize\renewcommand{\arraystretch}{1.25}\setlength{\tabcolsep}{2pt}%
     \begin{tabular}{@{}llrr@{}}
       \toprule
       Mức & Bản & E2E (ms) & Speedup\\
       \midrule
-      720p & V6 & 15.11 & ×71.0\\
+      720p & V6\,$\approx$\,V7 & 15.11 & ×71.0\\
       1080p & V7 & 15.46 & ×145.4\\
       \color{hcmusBlue}\bfseries 4K & \color{hcmusBlue}\bfseries V7 & \color{hcmusBlue}\bfseries 40.35 & \color{hcmusBlue}\bfseries ×214.2\\
       \bottomrule
     \end{tabular}\par}
     \vspace{0.5em}
-    {\footnotesize\raggedright 720p: V6~$\approx$~V7. P2–P4 dùng chung code và output, nhưng chính các kernel này lệch 4–23\% giữa hai lần đo (Nsight) $\rightarrow$ chênh lệch đến từ lần đo, không từ V7; P5 của V7 vẫn giảm 5.00~$\rightarrow$~4.34~ms.\par}
+    {\footnotesize\raggedright 720p: V6~$\approx$~V7. P2–P4 dùng chung code và output, nhưng chính các kernel này lệch tới 23\%, theo cả hai chiều (Nsight) $\rightarrow$ chênh lệch đến từ lần đo, không từ V7; P5 của V7 vẫn giảm 5.00~$\rightarrow$~4.34~ms.\par}
   \end{columns}
 \end{frame}
 
