@@ -1156,7 +1156,7 @@ def modified_parts(first, last):
 def block_tie(before, after, first, last):
     """True khi V{last} chậm hơn V{first} theo E2E mean nhưng phần chậm hơn nằm trọn trong độ lệch giữa hai block đo.
 
-    Mỗi version chạy RUNS lượt liền nhau trong một block đo, dùng chung xung nhịp GPU, nhiệt độ và tải của máy:
+    Mỗi version chạy RUNS lượt liền nhau trong một block đo:
     trung bình làm mịn nhiễu giữa các lượt nhưng giữ độ lệch của cả block. Hai version đo ở hai block khác nhau, nên
     Δ E2E = Δ thành phần các bản sau sửa (modified_parts) + Δ thành phần dùng chung. Thành phần dùng chung chạy cùng code
     trên cùng dữ liệu, nên Δ của chúng là độ lệch giữa hai block; đây là tiêu chí noise() dùng cho kết luận
