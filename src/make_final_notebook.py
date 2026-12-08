@@ -279,11 +279,11 @@ for k, (bottleneck, idea, install) in SECTIONS.items():
 md("""
 ## 7. So sánh cuối cùng
 
-Cell dưới mở bằng bản nhanh nhất ở từng mức. Chart tổng hợp dùng các cấu hình thành công ở cả V0–V7 và lấy tỷ số của thời gian trung bình. Breakdown của bản có E2E thấp nhất tách stage, transfer và các phần ngoài kernel. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
+Cell dưới mở bằng bản nhanh nhất ở từng mức; khi bản có mean thấp nhất không phải bản cuối và phần chậm hơn của bản cuối nằm trọn trong các stage nó không sửa, dòng tóm tắt ghi hai bản tương đương. Chart tổng hợp dùng các cấu hình thành công ở cả V0–V7 và lấy tỷ số của thời gian trung bình. Breakdown của bản có E2E thấp nhất tách stage, transfer và các phần ngoài kernel. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
 """)
 run_cell("results", "Bảng speedup, charts và breakdown", "report.results()")
 md("""
-**Nhiễu đo.** Cell dưới liệt kê mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean, với mean, min, std và thành phần đổi nhiều nhất. Khi min của bản sau vẫn thấp hơn, chênh lệch mean đến từ dao động giữa các lượt; khi output giống bản trước từng byte, chênh lệch không đến từ phép tính.
+**Nhiễu đo.** Cell dưới liệt kê mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean, với mean, min, std và thành phần đổi nhiều nhất. Khi min của bản sau vẫn thấp hơn, chênh lệch mean đến từ dao động giữa các lượt; khi output giống bản trước từng byte, chênh lệch không đến từ phép tính. Khi min của bản sau cũng cao hơn và thành phần đổi nhiều nhất là stage bản sau không sửa, chênh lệch là độ lệch giữa hai block đo: mỗi version chạy 10 lượt liền nhau trong một block riêng, nên trung bình không khử được độ lệch chung của block.
 """)
 run_cell("noise", "Các trường hợp bản sau chậm hơn", "report.noise()")
 remark("so sánh cuối")
