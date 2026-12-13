@@ -59,7 +59,8 @@ def validity(base, folder, summary, runs, outputs, gpu):
     commit = base / "commit.txt"
     return dict(
         gpu=grab("Product Name"), driver=grab("Driver Version"), cuda=grab("CUDA Version"),
-        commit=commit.read_text().strip() if commit.is_file() else None, minutes=summary["minutes"],
+        commit=commit.read_text().strip() if commit.is_file() else None, minutes_last_session=summary["minutes"],
+        restarts=summary.get("restarts", 0), sessions=summary.get("sessions", []),
         processes=len(order), expected_processes=len(plan), missing=sorted(map(list, set(plan) - set(order))),
         order_matches_design=order == plan, runs_per_process=sorted(runs.groupby(keys).size().unique().tolist()),
         outputs_match_reference=int(checked.matches_reference.fillna(False).sum()), outputs_checked=len(checked), v6_equals_v7=v6_equals_v7,
