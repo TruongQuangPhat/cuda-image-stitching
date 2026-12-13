@@ -1,0 +1,113 @@
+{
+ "source_sha256": {
+  "output/final/timings_v6.csv": "f3aeebbb9bab3d9471ca9a658a1555df9ba18d01f1a8e4813db40f67466585ec",
+  "output/final/timings_v7.csv": "de653ec0ff76d659f92cdec01924a608148528db2fdc8ac6df8b7ac28fba1e82",
+  "output/final/inputs.csv": "25ec7a1c819fcb35a1025a357f77cbc67cc6cdcba63b8d77dca463dab58f99eb",
+  "output/final/profiling/v6_small.nsys-rep": "57f732fc1770321cd4bc73516a5a928a06b7f9c2d5f4d76047f6008fd809ad46",
+  "output/final/profiling/v6_small.ppm.json": "79354739462f12484a7ba9697701cabbe8f13efa09ea0e327cd74de068f4fefb",
+  "output/final/profiling/v7_small.nsys-rep": "74e8b5e521a9ddd70d49c3502bf9c017185ebff85b1f36a16baf6ba9f4c31910",
+  "output/final/profiling/v7_small.ppm.json": "f23dd2e86afa49c35acbce36307743f4911284058419adedf67e46a9b6aec5c7",
+  "output/final/profiling/v6_large.nsys-rep": "becb20d2325c816db639893b0da628e556ca32f41c36c22d69a1d5565d122447",
+  "output/final/profiling/v6_large.ppm.json": "3ddf6e5d80e1231858949a7de3fa5c7b86e89e0332e0fe10ebc627fdd77523a4",
+  "output/final/profiling/v7_large.nsys-rep": "2d00565b4a5c81945d30a6292eb0a03f470340c5b7476294d857b6e7aa847c0a",
+  "output/final/profiling/v7_large.ppm.json": "13f0202999c7455258ac1e85e04104a82aae02678a36cfc66a9260daf8ad0d00"
+ },
+ "gpu_metrics_in_trace": {
+  "v6_small": false,
+  "v7_small": false,
+  "v6_large": false,
+  "v7_large": false
+ },
+ "transition_runs": [
+  {
+   "pair_id": "school_standard",
+   "resolution": "small",
+   "version": 6,
+   "run": 8
+  },
+  {
+   "pair_id": "school_standard",
+   "resolution": "large",
+   "version": 6,
+   "run": 3
+  },
+  {
+   "pair_id": "building_standard",
+   "resolution": "small",
+   "version": 6,
+   "run": 10
+  },
+  {
+   "pair_id": "building_standard",
+   "resolution": "large",
+   "version": 6,
+   "run": 5
+  },
+  {
+   "pair_id": "river_standard",
+   "resolution": "small",
+   "version": 6,
+   "run": 6
+  },
+  {
+   "pair_id": "river_standard",
+   "resolution": "medium",
+   "version": 6,
+   "run": 9
+  },
+  {
+   "pair_id": "school_standard",
+   "resolution": "small",
+   "version": 7,
+   "run": 10
+  },
+  {
+   "pair_id": "school_standard",
+   "resolution": "medium",
+   "version": 7,
+   "run": 4
+  },
+  {
+   "pair_id": "school_standard",
+   "resolution": "large",
+   "version": 7,
+   "run": 2
+  },
+  {
+   "pair_id": "school_standard",
+   "resolution": "large",
+   "version": 7,
+   "run": 5
+  },
+  {
+   "pair_id": "building_standard",
+   "resolution": "large",
+   "version": 7,
+   "run": 2
+  },
+  {
+   "pair_id": "building_standard",
+   "resolution": "large",
+   "version": 7,
+   "run": 5
+  },
+  {
+   "pair_id": "building_standard",
+   "resolution": "large",
+   "version": 7,
+   "run": 8
+  },
+  {
+   "pair_id": "river_standard",
+   "resolution": "medium",
+   "version": 7,
+   "run": 3
+  },
+  {
+   "pair_id": "river_standard",
+   "resolution": "large",
+   "version": 7,
+   "run": 2
+  }
+ ]
+}
