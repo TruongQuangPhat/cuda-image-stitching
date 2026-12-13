@@ -33,7 +33,7 @@ MARKER = {1: "o", 20: "s", 120: "^"}
 INK, INK2, GRID = "#191919", "#666666", "#ececec"
 METRICS = ["p2_ms", "p3_ms", "p4_ms", "p5_ms", "e2e_ms"]
 PROCESS = ["warmups", "pair_id", "round", "version"]
-TOL = 0.02          # cùng ngưỡng với docs/analysis/tables/step2_step_direction.csv
+TOL = 0.02          # cùng ngưỡng với docs/analysis/offset/tables/step2_step_direction.csv
 HIGH = 1.05         # "P4 cao": > 1.05 × median P4 của (cặp, bản) trong cả phiên
 SEED, BOOT = 20261213, 10_000
 

@@ -81,7 +81,7 @@ def write_reference():
     print(f"{len(ref)} output tham chiếu -> {oe.REFERENCE.relative_to(ROOT)}")
 
 
-def validity(base, folder, summary, runs, outputs, gpu):
+def validity(base, summary, runs, outputs, gpu):
     q = base / "output/offset_experiment/nvidia_smi_q.txt"
     q = q.read_text() if q.is_file() else ""
     grab = lambda key: (re.search(rf"{key}\s*:\s*(.+)", q) or [None, None])[1]
@@ -180,7 +180,7 @@ def main():
         runs = pd.read_csv(folder / "runs.csv")
         outputs = pd.read_csv(folder / "outputs.csv")
         gpu = oe.read_gpu(folder / "gpu_samples.csv", summary["gpu_utc_offset_s"])
-        v = validity(base, folder, summary, runs, outputs, gpu)
+        v = validity(base, summary, runs, outputs, gpu)
         for name in ("paired_diff.csv", "version_medians.csv", "low_clock.csv", "corr_clock_p4.csv", "run_order.csv", "summary.json"):
             (out / f"colab_{name}").write_bytes((folder / name).read_bytes())
     per = runs.groupby(["round", "resolution", "pair_id", "warmups", "version"])[oe.METRICS].median().reset_index()

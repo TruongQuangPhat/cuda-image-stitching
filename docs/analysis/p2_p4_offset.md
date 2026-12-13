@@ -3,7 +3,7 @@
 Nhánh `analysis/p2-p4-offset`. Báo cáo này chưa sửa notebook hay slide. Mỗi khẳng định đều có nhãn:
 **[ĐO]** là có số, có file nguồn và lệnh tái tạo; **[SUY LUẬN]** thì ghi rõ dựa trên số nào.
 
-**Tái tạo mọi số [ĐO] trong báo cáo** (đọc bản sao trong thư mục tạm; SHA-256 của file gốc được kiểm trước và sau, ghi ở `numbers.json`):
+**Tái tạo mọi số [ĐO] trong báo cáo** (đọc bản sao trong thư mục tạm; SHA-256 của file gốc được kiểm trước và sau, ghi ở `offset/numbers.json`):
 
 ```bash
 # nsys chỉ dùng để export .nsys-rep sang SQLite; không cần GPU
@@ -12,7 +12,7 @@ dpkg-deb -x nsys.deb nsysx
 python3 src/analyze_offset.py --nsys nsysx/opt/nvidia/nsight-systems/2025.6.3/target-linux-x64/nsys
 ```
 
-Bảng nằm ở `docs/analysis/tables/`, hình ở `docs/analysis/fig_*.png`. Trong báo cáo, "T:tên" là `docs/analysis/tables/tên.csv`.
+Bảng nằm ở `docs/analysis/offset/tables/`, hình ở `docs/analysis/offset/fig_*.png`. Trong báo cáo, "T:tên" là `docs/analysis/offset/tables/tên.csv`.
 
 **Warm-up:** CSV không chứa lượt warm-up (CLI chỉ ghi 10 lượt đo). Trace Nsight gồm warm-up (lượt 0) và 10 lượt đo. **Mọi số Nsight trong báo cáo đã bỏ lượt 0**, trừ chỗ ghi rõ "kể cả warm-up".
 
@@ -76,7 +76,7 @@ Bảng đếm từ code, sau đó so với số lời gọi API thực tế tron
 - [ĐO] Lệnh copy về bộ nhớ pageable thực tế chặn host. 18 lời gọi `cudaMemcpyAsync` trong P2 tốn 1.81 ms mỗi lượt ở 720p (~100 µs/lời gọi) và 9.7–12.5 ms ở 4K. Trong khi đó mỗi bản copy D2H trên GPU chỉ có median 1.66 µs (`profiling/v7_small_stats.txt`, bảng cuda_gpu_mem_time_sum). Thời gian còn lại là host chờ các kernel đứng trước.
 - [ĐO] Theo API, mỗi lượt có 20 `cudaStreamSynchronize`, tốn 2.35/2.41 ms ở 720p (V6/V7) và 3.13/2.39 ms ở 4K.
 
-### Bước 2 — Phân bố từng lượt [ĐO, nguồn T:step2_distribution, T:step2_deltas; hình `fig_strip.png`]
+### Bước 2 — Phân bố từng lượt [ĐO, nguồn T:step2_distribution, T:step2_deltas; hình `offset/fig_strip.png`]
 
 **720p, gộp 3 cặp (30 lượt mỗi bản)**, đơn vị ms:
 
@@ -110,7 +110,7 @@ Bảng đếm từ code, sau đó so với số lời gọi API thực tế tron
 - [ĐO] Với school và river, cả median lẫn min đều tăng. Nghĩa là cả tiến trình dịch lên.
 - [ĐO] Min gộp ở 720p không đổi (−0.045 ms) vì building V7 có 2 lượt chạm mức nhanh nhất (P4 0.959–0.960 ms, gần mức P4 nhanh nhất của V6 là 0.892 ms).
 
-**Các mức tốc độ rời rạc** (`fig_timeline_p4.png`, T:step2_runs_flagged):
+**Các mức tốc độ rời rạc** (`offset/fig_timeline_p4.png`, T:step2_runs_flagged):
 - [ĐO] Trong một tiến trình, P4 nằm trên vài mức gần như cố định rồi nhảy bậc. Ví dụ school/720p: V6 có P4 = 1.38 ms ở lượt 1–7 và 0.90–0.91 ms ở lượt 8–10; V7 có 1.849 ms ở lượt 1–9 và 0.977 ms ở lượt 10.
 - [ĐO] Có lượt đổi mức ngay giữa chừng. School V6 lượt 8 có P1 0.154 và P2 5.563 vẫn ở mức chậm, nhưng P3 1.113 và P4 0.911 đã ở mức nhanh.
 - [ĐO] Script gắn cờ 15/180 lượt là lượt đổi mức, tức P1/P4, P3/P4 hoặc P6/P4 lệch >10% so với median của cặp. Các lượt này bị loại khỏi phép hồi quy.
@@ -127,7 +127,7 @@ Bảng đếm từ code, sau đó so với số lời gọi API thực tế tron
 - [SUY LUẬN] Vì một yếu tố chung tác động lên mọi stage của cùng lượt, kể cả stage có code khác nhau, độ lệch là của máy chứ không phải của một stage.
 - [SUY LUẬN] P1 và P2 tương quan thấp hơn ở 720p/1080p. Điều này khớp với việc hai stage này có phần host cố định chiếm tỷ trọng lớn hơn, và với các lượt đổi mức giữa P1 và P3.
 
-**Quy về tốc độ GPU qua P4** [SUY LUẬN, tính từ số [ĐO] trong T:step2_speed_normalized, T:step2_prediction_*; hình `fig_p2_vs_p4.png`]. Giả định là P2 và P3 phụ thuộc tuyến tính vào P4 với cùng hệ số ở V6 và V7. Hệ số R² và các tỷ số median dưới đây là số đo, còn dự đoán và phần dư theo bản là suy luận từ giả định đó. P4 cùng code, cùng input và cùng output ở hai bản, và GPU bận ≥98.3% cửa sổ (Bước 3), nên P4 được dùng làm thước đo tốc độ GPU của từng lượt. Hồi quy P2 = a·P4 + b được fit cho từng (cặp, mức), gộp lượt của cả hai bản, bỏ các lượt đổi mức:
+**Quy về tốc độ GPU qua P4** [SUY LUẬN, tính từ số [ĐO] trong T:step2_speed_normalized, T:step2_prediction_*; hình `offset/fig_p2_vs_p4.png`]. Giả định là P2 và P3 phụ thuộc tuyến tính vào P4 với cùng hệ số ở V6 và V7. Hệ số R² và các tỷ số median dưới đây là số đo, còn dự đoán và phần dư theo bản là suy luận từ giả định đó. P4 cùng code, cùng input và cùng output ở hai bản, và GPU bận ≥98.3% cửa sổ (Bước 3), nên P4 được dùng làm thước đo tốc độ GPU của từng lượt. Hồi quy P2 = a·P4 + b được fit cho từng (cặp, mức), gộp lượt của cả hai bản, bỏ các lượt đổi mức:
 
 | 720p | P4 median V6 → V7 | P2/P4 median V6 → V7 | P3/P4 median V6 → V7 | fit P2 (R²) | phần dư P2 V6 / V7 |
 |---|---|---|---|---|---|
@@ -148,7 +148,7 @@ Bảng đếm từ code, sau đó so với số lời gọi API thực tế tron
 - [SUY LUẬN] Ở 4K, dự đoán lệch nhiều hơn (river/4K: đo +2.756, dự đoán +2.258 ms). Các lượt đổi mức vẫn nằm trong mean của 4K (8/60 lượt bị gắn cờ), còn hệ số a ở 4K lớn (11–12.5), nên sai số của P4 bị khuếch đại.
 - [ĐO] 1080p/building có R² 0.552. Lý do: mọi lượt V6 có P4 ≈ 0.94 ms và V7 ≈ 1.01 ms, nên hồi quy thiếu độ trải. Thêm vào đó, 2 lượt V7 (7 và 10) có P2 6.286 / 6.498 ms so với ~5.36 ms ở các lượt khác, trong khi P3, P4, P6 vẫn bình thường (P4 1.014 / 1.012 ms). Đây là đột biến riêng của P2.
 
-### Bước 3 — Tách kernel và khoảng rảnh trong Nsight [ĐO, T:step3_nsys_runs, T:step3_nsys_summary; hình `fig_nsys_busy_idle.png`]
+### Bước 3 — Tách kernel và khoảng rảnh trong Nsight [ĐO, T:step3_nsys_runs, T:step3_nsys_summary; hình `offset/fig_nsys_busy_idle.png`]
 
 **Cách tách cửa sổ.** Bảng `CUDA_EVENT` trong trace có timestamp toàn 0, nên cửa sổ của mỗi Timer được dựng từ chuỗi 50 lời gọi `cudaEventRecord` mỗi lượt. Con số 50 khớp với code: 9 Timer cấp ngoài và 16 Timer quanh copy. Event được coi là chạy trên GPU lúc host đẩy lệnh, hoặc lúc lệnh GPU đứng trước nó xong, tùy cái nào muộn hơn.
 
@@ -222,7 +222,7 @@ Chi tiết theo trace (10 lượt đo):
 
 - [ĐO] Đúng như H1, tỷ lệ rảnh cao nhất ở 720p. Nhưng lượng rảnh tuyệt đối gần như bằng nhau ở hai mức: 1.0–1.3 ms ở 720p, 1.1–1.2 ms ở 4K.
 - [ĐO] Ở cả ba mức, độ lệch tương đối của P2–P4 đi theo độ lệch của P4: +22.0 / +23.9%, +3.3 / +2.1%, −0.9 / −1.8%.
-- [SUY LUẬN] Độ lệch lớn nhất ở 720p không phải tính chất của độ phân giải. Hai khối V6 và V7 ở 720p chỉ tình cờ gặp những mức tốc độ GPU khác nhau nhất. Trong `fig_timeline_p4.png`, các tiến trình 720p của V7 (school, river) nằm ở những mức P4 cao nhất của khối đó.
+- [SUY LUẬN] Độ lệch lớn nhất ở 720p không phải tính chất của độ phân giải. Hai khối V6 và V7 ở 720p chỉ tình cờ gặp những mức tốc độ GPU khác nhau nhất. Trong `offset/fig_timeline_p4.png`, các tiến trình 720p của V7 (school, river) nằm ở những mức P4 cao nhất của khối đó.
 - [ĐO] Với 4K, mean P2–P4 lệch −0.9% nhưng median lệch +1.903 ms. Ở mức này cả hai khối có nhiều mức tốc độ xen nhau (IQR của P2–P4: 8.075 / 4.603 ms).
 
 ---
@@ -239,7 +239,7 @@ Chi tiết theo trace (10 lượt đo):
    - [ĐO] Số chính vẫn là số đo thô: ở 720p, mean P5 giảm 5.00 → 4.34 ms (−13.3%).
    - [SUY LUẬN] Nhận xét phụ: nếu quy về tốc độ qua P4 (giả định P5 co giãn theo P4), median P5/P4 giảm 3.674 → 2.735 (−25.6%). Nếu giả định đúng, số thô đang đánh giá thấp mức lợi của V7 ở P5 tại 720p. Con số −25.6% không nên thay số đo thô.
 
-**Thí nghiệm bổ sung:** thiết kế và chỗ điền số ở Mục 5. Chạy trên Colab bằng notebook `docs/analysis/offset_experiment.ipynb` (Run all); bản văn bản của các cell ở `docs/analysis/colab_offset_experiment.md`.
+**Thí nghiệm bổ sung:** thiết kế và chỗ điền số ở Mục 5. Chạy trên Colab bằng notebook `docs/analysis/step5/step5_experiment.ipynb` (Run all); bản văn bản của các cell ở `docs/analysis/colab_offset_experiment.md`.
 
 - **cudaDeviceScheduleBlockingSync:** mình không tìm thấy biến môi trường nào của CUDA runtime đặt được cờ này. Muốn có nó phải sửa code, gọi `cudaSetDeviceFlags(cudaDeviceScheduleBlockingSync)` trước lời gọi CUDA đầu tiên, ví dụ ở đầu `cudaEnvironment()` trong src/cuda_stitching.cu. Theo yêu cầu, mình **chưa sửa**.
   - [SUY LUẬN] Thí nghiệm này chỉ cần nếu muốn kiểm phần ~1 ms rảnh của P2; với độ lệch giữa hai khối thì không cần, vì phần rảnh đó không tạo ra độ lệch.

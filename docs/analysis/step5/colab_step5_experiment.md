@@ -1,14 +1,14 @@
 # Chạy thí nghiệm bước 5 trên Colab (độ lệch P2–P4 V6/V7)
 
-**Mở notebook trên Colab:** https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/analysis/p2-p4-offset/docs/analysis/offset_experiment.ipynb
+**Mở notebook trên Colab:** https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/results-interim/docs/analysis/step5/step5_experiment.ipynb
 
-Dùng cho Mục 5 của `docs/analysis/p2_p4_offset.md`. Notebook `docs/analysis/offset_experiment.ipynb` chứa đúng 6 cell dưới đây, chạy bằng *Runtime → Run all*. Nếu không dùng notebook, có thể copy lần lượt từng cell vào một notebook Colab mới.
+Dùng cho Mục 5 của `docs/analysis/p2_p4_offset.md`. Notebook `docs/analysis/step5/step5_experiment.ipynb` chứa đúng 6 cell dưới đây, chạy bằng *Runtime → Run all*. Nếu không dùng notebook, có thể copy lần lượt từng cell vào một notebook Colab mới.
 
 ## Trước khi bắt đầu
 
 - **Dùng một runtime vừa mở mới, GPU Tesla T4:** *Runtime → Disconnect and delete runtime*, rồi *Runtime → Change runtime type → T4 GPU* và kết nối lại.
 - **Không chạy gì khác trên GPU trước cell (5).** Thí nghiệm cần ghi được giai đoạn GPU khởi động từ trạng thái nghỉ. Cell (1)–(4) không dùng GPU: cell (1) chỉ đọc thông tin qua `nvidia-smi`, cell (4) chỉ biên dịch bằng nvcc. Đừng chạy notebook Final hay bất kỳ code CUDA nào khác trong runtime này trước cell (5).
-- Nhánh `analysis/p2-p4-offset` phải đã được push lên GitHub, vì cell (2) clone từ đó.
+- Tag `results-interim` phải đã được push lên GitHub, vì cell (2) clone từ đó.
 - Giữ tab Colab mở trong lúc cell (5) chạy, để runtime không bị ngắt vì nhàn rỗi.
 
 ## Thời gian ước tính
@@ -41,23 +41,24 @@ if gpu.returncode != 0 or "Tesla T4" not in gpu.stdout:
     raise RuntimeError("Cần runtime GPU Tesla T4 (Runtime → Change runtime type → T4 GPU). Dừng tại đây.")
 ```
 
-### (2) Clone repo và checkout nhánh analysis/p2-p4-offset
+### (2) Clone repo và checkout tag results-interim
 
 ```python
-# (2) Clone repo và checkout nhánh phân tích.
+# (2) Clone repo và checkout tag results-interim.
 import subprocess
 from pathlib import Path
 REPO = "https://github.com/TruongQuangPhat/cuda-image-stitching"
-BRANCH = "analysis/p2-p4-offset"
+REF = "results-interim"  # tag ghim mã nguồn dùng để tái tạo thí nghiệm
 root = Path("/content/cuda-image-stitching")
 if not (root / ".git").is_dir():
-    subprocess.run(["git", "clone", "--branch", BRANCH, "--single-branch", REPO, str(root)], check=True)
+    subprocess.run(["git", "clone", "--depth", "1", "--branch", REF, REPO, str(root)], check=True)
 else:
-    subprocess.run(["git", "-C", str(root), "fetch", "origin", BRANCH], check=True)
-    subprocess.run(["git", "-C", str(root), "checkout", "--force", "-B", BRANCH, "FETCH_HEAD"], check=True)
+    subprocess.run(["git", "-C", str(root), "fetch", "--depth", "1", "--force", "origin",
+                    f"refs/tags/{REF}:refs/tags/{REF}"], check=True)
+    subprocess.run(["git", "-C", str(root), "checkout", "--force", "--detach", f"refs/tags/{REF}"], check=True)
 %cd /content/cuda-image-stitching
 commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-print("Nhánh", BRANCH, "@", commit)
+print("Tag", REF, "@", commit)
 ```
 
 ### (3) Chuẩn bị dataset giống notebook Final
@@ -72,7 +73,7 @@ sys.path.insert(0, str(root / "src"))
 for name in ("final_setup", "final_support"):
     sys.modules.pop(name, None)
 from final_setup import start
-report = start(root, BRANCH)
+report = start(root, REF)
 # prepare_dataset() bổ sung hash input vào output/final/environment.json.
 # Trong notebook, file này do cell setup (có build) tạo ra; ở đây build để sang cell (4), nên tạo file rỗng trước.
 env = report.OUT / "environment.json"

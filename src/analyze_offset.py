@@ -6,7 +6,7 @@ Chỉ đọc bản sao: CSV, ppm.json và .nsys-rep trong output/final/ được
 
     python3 src/analyze_offset.py --nsys /path/to/nsys
 
-Kết quả: docs/analysis/tables/*.csv, docs/analysis/numbers.json, docs/analysis/fig_*.png.
+Kết quả: docs/analysis/offset/tables/*.csv, docs/analysis/offset/numbers.json, docs/analysis/offset/fig_*.png.
 Trace Nsight gồm warm-up (lượt 0) và 10 lượt đo; mọi số Nsight ở đây bỏ lượt 0, trừ cột *_incl_warmup ghi rõ.
 """
 import argparse
@@ -26,7 +26,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 FINAL = ROOT / "output/final"
-OUT = ROOT / "docs/analysis"
+OUT = ROOT / "docs/analysis/offset"
 STAGES = [f"p{i}_ms" for i in range(1, 7)]
 REPORTED = ["p2_ms", "p3_ms", "p4_ms", "p5_ms", "e2e_ms"]
 RES = ["small", "medium", "large"]

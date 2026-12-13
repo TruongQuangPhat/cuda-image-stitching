@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Đo xen kẽ V6/V7 kèm log nvidia-smi (docs/analysis/p2_p4_offset.md, Mục 5 và Mục 6).
 
-Hướng dẫn Colab: docs/analysis/interleaved_experiment.ipynb (mặc định: 720p, 1080p, 4K; warm-up 1 và 120; 20 vòng).
-Thí nghiệm bước 5 (chỉ 720p, ba mức warm-up): docs/analysis/offset_experiment.ipynb. Trong thư mục repo, sau khi
+Hướng dẫn Colab: docs/analysis/interleaved/interleaved_experiment.ipynb (mặc định: 720p, 1080p, 4K; warm-up 1 và 120; 20 vòng).
+Thí nghiệm bước 5 (chỉ 720p, ba mức warm-up): docs/analysis/step5/step5_experiment.ipynb. Trong thư mục repo, sau khi
 dataset đã chuẩn bị:
 
     python3 src/offset_experiment.py --build                  # build lại rồi đo với mặc định
@@ -478,7 +478,7 @@ def report(tables, summary, out):
 TIME_COLUMNS = ["session", "t0", "t1", "t_end", "t_mid", "timestamp", "t_gpu", "sample_gap_ms", "cpu_util", "loadavg1"]
 
 
-def self_check(args, out, tables, runs, outputs, summary, plan_size):
+def self_check(args, out, tables, outputs, summary, plan_size):
     """Tự kiểm trên dữ liệu giả: P4 tỷ lệ nghịch với xung SM; P2–P4 không phụ thuộc version; warm-up dài bỏ được pha xung thấp."""
     top = max(args.warmups)
     c = tables["corr_clock_p4"].set_index(["resolution", "warmups"])
@@ -548,8 +548,8 @@ def main():
         with open(resumed / log, "a") as f:
             f.write("2026/12/13 0")  # dòng bị cắt dở khi runtime chết
     tables2, runs2, outputs2, summary2 = run_experiment(args, resumed)
-    self_check(args, out, tables, runs, outputs, summary, summary["processes"])
-    self_check(args, resumed, tables2, runs2, outputs2, summary2, summary2["processes"])
+    self_check(args, out, tables, outputs, summary, summary["processes"])
+    self_check(args, resumed, tables2, outputs2, summary2, summary2["processes"])
     for name, t in tables.items():  # giống hệt lần chạy liền, trừ cột phụ thuộc thời gian thực
         drop = [c for c in ("sample_gap_ms_median", "spearman_cpu_p2") if c in t]
         pd.testing.assert_frame_equal(t.drop(columns=drop), tables2[name].drop(columns=drop), check_exact=True)

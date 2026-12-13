@@ -1,8 +1,8 @@
 # Đo xen kẽ V6/V7 ở 720p, 1080p và 4K trên Colab
 
-**Mở notebook trên Colab:** https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/results/v6-v7-interleaved/docs/analysis/interleaved_experiment.ipynb
+**Mở notebook trên Colab:** https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/results-interim/docs/analysis/interleaved/interleaved_experiment.ipynb
 
-Dùng cho Mục 6 của `docs/analysis/p2_p4_offset.md`. Notebook `docs/analysis/interleaved_experiment.ipynb` chứa đúng 7 cell dưới đây (cell D là tùy chọn), chạy bằng *Runtime → Run all*. Nếu không dùng notebook, có thể copy lần lượt từng cell vào một notebook Colab mới.
+Dùng cho Mục 6 của `docs/analysis/p2_p4_offset.md`. Notebook `docs/analysis/interleaved/interleaved_experiment.ipynb` chứa đúng 7 cell dưới đây (cell D là tùy chọn), chạy bằng *Runtime → Run all*. Nếu không dùng notebook, có thể copy lần lượt từng cell vào một notebook Colab mới.
 
 ## Thiết kế
 
@@ -22,7 +22,7 @@ Dùng cho Mục 6 của `docs/analysis/p2_p4_offset.md`. Notebook `docs/analysis
 
 - **Dùng một runtime vừa mở mới, GPU Tesla T4:** *Runtime → Disconnect and delete runtime*, rồi *Runtime → Change runtime type → T4 GPU* và kết nối lại.
 - **Không chạy gì khác trên GPU trước cell (5).** Cell (1)–(4) không dùng GPU: cell (1) chỉ đọc thông tin qua `nvidia-smi`, cell (4) chỉ biên dịch bằng nvcc.
-- Nhánh `results/v6-v7-interleaved` phải đã được push lên GitHub, vì cell (2) clone từ đó.
+- Tag `results-interim` phải đã được push lên GitHub, vì cell (2) clone từ đó.
 - Giữ tab Colab mở trong suốt cell (5), khoảng một giờ, để runtime không bị ngắt vì nhàn rỗi.
 - **Nên chạy cell (D)** để sao lưu kết quả lên Google Drive. Với *Run all*, cell (D) hỏi quyền truy cập Drive sau khoảng 5 phút (sau build), nên cần có mặt để bấm cho phép. Không muốn dùng Drive thì đặt `USE_DRIVE = False` trong cell (D).
 - Thư mục sao lưu trên Drive là `MyDrive/cuda-image-stitching-backup/offset_experiment/`. Nếu muốn đo lại từ đầu, hãy xoá hoặc đổi tên thư mục đó trước; nếu không, cell (D) sẽ khôi phục và cell (5) sẽ chạy tiếp từ bản cũ.
@@ -81,23 +81,24 @@ if gpu.returncode != 0 or "Tesla T4" not in gpu.stdout:
     raise RuntimeError("Cần runtime GPU Tesla T4 (Runtime → Change runtime type → T4 GPU). Dừng tại đây.")
 ```
 
-### (2) Clone repo và checkout nhánh results/v6-v7-interleaved
+### (2) Clone repo và checkout tag results-interim
 
 ```python
-# (2) Clone repo và checkout nhánh kết quả.
+# (2) Clone repo và checkout tag results-interim.
 import subprocess
 from pathlib import Path
 REPO = "https://github.com/TruongQuangPhat/cuda-image-stitching"
-BRANCH = "results/v6-v7-interleaved"
+REF = "results-interim"  # tag ghim mã nguồn dùng để tái tạo thí nghiệm
 root = Path("/content/cuda-image-stitching")
 if not (root / ".git").is_dir():
-    subprocess.run(["git", "clone", "--branch", BRANCH, "--single-branch", REPO, str(root)], check=True)
+    subprocess.run(["git", "clone", "--depth", "1", "--branch", REF, REPO, str(root)], check=True)
 else:
-    subprocess.run(["git", "-C", str(root), "fetch", "origin", BRANCH], check=True)
-    subprocess.run(["git", "-C", str(root), "checkout", "--force", "-B", BRANCH, "FETCH_HEAD"], check=True)
+    subprocess.run(["git", "-C", str(root), "fetch", "--depth", "1", "--force", "origin",
+                    f"refs/tags/{REF}:refs/tags/{REF}"], check=True)
+    subprocess.run(["git", "-C", str(root), "checkout", "--force", "--detach", f"refs/tags/{REF}"], check=True)
 %cd /content/cuda-image-stitching
 commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-print("Nhánh", BRANCH, "@", commit)
+print("Tag", REF, "@", commit)
 ```
 
 ### (3) Chuẩn bị dataset giống notebook Final
@@ -112,7 +113,7 @@ sys.path.insert(0, str(root / "src"))
 for name in ("final_setup", "final_support"):
     sys.modules.pop(name, None)
 from final_setup import start
-report = start(root, BRANCH)
+report = start(root, REF)
 # prepare_dataset() bổ sung hash input vào output/final/environment.json.
 # Trong notebook, file này do cell setup (có build) tạo ra; ở đây build để sang cell (4), nên tạo file rỗng trước.
 env = report.OUT / "environment.json"
