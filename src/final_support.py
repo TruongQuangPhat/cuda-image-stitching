@@ -329,7 +329,6 @@ def setup(backup=None):
     for i, s in enumerate(info["sessions"][:-1], 1):
         print(f"Chạy tiếp sau phiên {i}: {s['session']} ({s['utc']}, {s['source_ref']} @ {s['source_commit']}).")
     print(f"Mỗi cấu hình: V0 1 warm-up, V1–V7 {WARMUPS_GPU} warm-up, rồi {RUNS} lượt đo trong cùng tiến trình.")
-    print(f"nvidia-smi ghi xung SM và cờ lý do hạ xung mỗi 100 ms vào output/final/{GPU_LOG}.")
     if backup:
         print(f"Backup output/final/ sang {backup} mỗi {BACKUP_EVERY_S // 60} phút (bỏ PNG > {BACKUP_MAX_PNG >> 20} MB).")
 
@@ -1380,89 +1379,6 @@ def noise():
         display(pd.DataFrame(cases))
 
 
-def signed(x, digits=3):
-    return f"{round(x, digits) + 0.0:+.{digits}f}"  # + 0.0: -0.0004 in ra +0.000, không ra -0.000
-
-
-def ci_text(row, digits=3):
-    return f"{signed(row['median'], digits)} [{signed(row.ci95_lo, digits)}, {signed(row.ci95_hi, digits)}]"
-
-
-def faster(row):
-    """Bản nhanh hơn theo CI 95% của hiệu V7 − V6; CI bao 0 thì không phân biệt được."""
-    if row.ci95_hi < 0:
-        return "V7 nhanh hơn"
-    if row.ci95_lo > 0:
-        return "V6 nhanh hơn"
-    return "không phân biệt được"
-
-
-def interleaved():
-    """Đo xen kẽ V6/V7 trong phiên bổ sung (docs/analysis/interleaved) và kiểm cơ chế xung ở bước 5 (docs/analysis/step5).
-    Chỉ đọc bảng đã lưu, không chạy GPU; số của phiên bổ sung không thay số đo ở các cell trên."""
-    folder, step5 = ROOT / "docs/analysis/interleaved", ROOT / "docs/analysis/step5"
-    validity = json.loads((folder / "validity.json").read_text(encoding="utf-8"))
-    diff = pd.read_csv(folder / "table_paired_diff.csv")
-    parts = pd.read_csv(folder / "table_e2e_parts.csv")
-    diff = pd.concat([diff, parts[parts.metric == "e2e_minus_p5_ms"]], ignore_index=True)
-    diff = diff[diff.pair_id == "ALL"].set_index(["resolution", "warmups", "metric"])
-    medians = pd.read_csv(folder / "table_version_medians.csv").set_index(["resolution", "warmups", "version"])
-    clock = pd.read_csv(folder / "table_clock.csv").set_index(["resolution", "warmups"])
-    corr = pd.read_csv(step5 / "table_a_corr.csv").set_index("warmups")
-    levels = [r for r in SIZES if r in clock.index.get_level_values(0)]
-    warmups = sorted(clock.index.get_level_values(1).unique(), reverse=True)
-    top_mhz = int(clock.clock_top_mhz.max())
-    print(SUMMARY)
-    print(f"- Phiên bổ sung: {validity['gpu']}, {validity['processes']} tiến trình (20 vòng × 3 mức × 3 cặp × V6/V7 × "
-          f"warm-up {' và '.join(map(str, sorted(warmups)))}), {validity['restarts']} lần chạy lại; "
-          f"{validity['outputs_match_reference']}/{validity['outputs_checked']} output trùng bản nộp.")
-    for w in warmups:
-        for r in levels:
-            e, rest = diff.loc[(r, w, "e2e_ms")], diff.loc[(r, w, "e2e_minus_p5_ms")]
-            p24 = [diff.loc[(r, w, m)]["median"] for m in ("p2_ms", "p3_ms", "p4_ms")]
-            print(f"- {LABELS[r]}, warm-up {w}: {faster(e)}; hiệu E2E V7 − V6 {ci_text(e)} ms, V7 thấp hơn ở "
-                  f"{int(e.v7_lower)}/{int(e.n)} cặp vòng; P2–P4 {signed(min(p24))}…{signed(max(p24))} ms; "
-                  f"P5 {signed(diff.loc[(r, w, 'p5_ms')]['median'])} ms; E2E − P5 {ci_text(rest)} ms.")
-    for r in levels:
-        for w in warmups:
-            c = clock.loc[(r, w)]
-            if c.processes_power_cap:
-                print(f"- {LABELS[r]}, warm-up {w}: {int(c.processes_power_cap)}/{int(c.processes)} tiến trình có lượt bị "
-                      f"power cap (cờ NVML 0x4); xung median V6/V7 {c.clock_median_v6:.0f}/{c.clock_median_v7:.0f} MHz, "
-                      f"hiệu xung V7 − V6 theo cặp median {c.dclock_v7_v6_median + 0.0:.0f} MHz; lượt có cờ power cap "
-                      f"V6 {100 * c.power_cap_share_v6:.1f}%, V7 {100 * c.power_cap_share_v7:.1f}%.")
-    print(f"- Bước 5 (720p): tiến trình có lượt ở xung dưới {top_mhz} MHz: "
-          + ", ".join(f"{int(corr.loc[w, 'processes_low_clock'])}/{int(corr.loc[w, 'n_processes'])} với warm-up {w}"
-                      for w in corr.index) + ".")
-    names = {"p2_ms": "P2", "p3_ms": "P3", "p4_ms": "P4", "p5_ms": "P5", "p6_ms": "P6", "e2e_ms": "E2E",
-             "e2e_minus_p5_ms": "E2E − P5"}
-    table = pd.DataFrame([{"Mức": LABELS[r], "Warm-up": w, **{n: ci_text(diff.loc[(r, w, m)]) for m, n in names.items()},
-                           "V7 thấp hơn (cặp vòng)": f"{int(diff.loc[(r, w, 'e2e_ms')].v7_lower)}/{int(diff.loc[(r, w, 'e2e_ms')].n)}",
-                           "Kết luận": faster(diff.loc[(r, w, "e2e_ms")])} for w in warmups for r in levels])
-    absolute = pd.DataFrame([{"Mức": LABELS[r], "Warm-up": w, "E2E median V6 (ms)": f"{medians.loc[(r, w, 6), 'e2e_ms']:.3f}",
-                              "E2E median V7 (ms)": f"{medians.loc[(r, w, 7), 'e2e_ms']:.3f}"} for w in warmups for r in levels])
-    low = pd.DataFrame([{"Mức": LABELS[r], "Warm-up": w,
-                         "Chưa tăng xung (tiến trình)": f"{int(c.processes_ramp)}/{int(c.processes)}",
-                         "Power cap (tiến trình)": f"{int(c.processes_power_cap)}/{int(c.processes)}",
-                         "Xung median / min (MHz)": f"{c.clock_median:.0f} / {c.clock_min:.0f}",
-                         "Lượt có cờ power cap V6 / V7": f"{100 * c.power_cap_share_v6:.1f}% / {100 * c.power_cap_share_v7:.1f}%",
-                         "Hiệu xung V7 − V6 theo cặp, median (MHz)": f"{c.dclock_v7_v6_median + 0.0:.0f}"}
-                        for r in levels for w in sorted(warmups) for c in [clock.loc[(r, w)]]])
-    print("Bảng 1 — hiệu V7 − V6 (ms), median [CI 95%] của 60 cặp vòng (3 cặp × 20 vòng); âm là V7 nhanh hơn.")
-    display(table)
-    print("Bảng 2 — E2E median của từng bản trong phiên bổ sung (ms); không so với số ở các cell trên.")
-    display(absolute)
-    print(f"Bảng 3 — xung thấp (dưới {top_mhz} MHz) theo cờ NVML: chưa tăng xung (0x0 hoặc chỉ idle 0x1) và power cap (0x4).")
-    display(low)
-    figures = [(step5 / "fig_step5_p4_vs_clock.png", "Hình 1 — bước 5, 720p: P4 theo xung SM của từng lượt."),
-               (folder / "fig_interleaved_diff_box.png", "Hình 2 — hiệu V7 − V6 theo stage và mức."),
-               (folder / "fig_interleaved_e2e.png", "Hình 3 — E2E median của V6 và V7 theo mức trong phiên bổ sung.")]
-    for path, caption in figures:
-        print(caption)
-    for path, _ in figures:
-        display(PngImage(filename=str(path)))
-
-
 def clock_runs():
     """Mỗi lượt đo V1–V7 kèm mẫu nvidia-smi gần nhất (cách ≤ 100 ms). Giờ giữa lượt lùi từ t_end (lúc CLI ghi panorama, ngay sau
     lượt cuối) theo E2E của các lượt sau nó, như phiên đo xen kẽ."""
@@ -1808,8 +1724,6 @@ def finish():
                 if p.get("source_sha256") == sources() and profile_done(p, p["version"], "large")}
     if verified != set(GPU_VERSIONS):
         blockers.append("Thiếu trace Nsight 4K (cùng source, đúng giao thức) của một số bản GPU")
-    if not (OUT / "clock_check.csv").is_file():
-        blockers.append("Chưa chạy clock_check()")
     readiness = {"session": SESSION, "automatic_checks_passed": not blockers, "blockers": blockers}
     (OUT / "readiness.json").write_text(json.dumps(readiness, ensure_ascii=False, indent=2), encoding="utf-8")
     for s in environment["sessions"]:

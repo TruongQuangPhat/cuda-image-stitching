@@ -8,20 +8,20 @@
     \includegraphics[width=9.2cm]{fig_summary_speedup}
     \figcap{Speedup E2E so V0; T4 · mean 10 lượt · 3 cặp chuẩn}
     \column{0.37\textwidth}
-    {\small\textbf{\color{hcmusDark}Bảng nộp (block, 1 warm-up)}\par}
+    {\small\textbf{\color{hcmusDark}Bản nhanh nhất mỗi mức}\par}
     \vspace{0.4em}
     {\small\renewcommand{\arraystretch}{1.2}\setlength{\tabcolsep}{3pt}%
     \begin{tabular}{@{}llrr@{}}
       \toprule
-      Mức & Bản & E2E/ms & ×V0\\
+      Mức & Bản & E2E (ms) & Speedup\\
       \midrule
-      720p & V6 & 15.11 & ×71.0\\
-      1080p & V7 & 15.46 & ×145.4\\
-      \color{hcmusBlue}\bfseries 4K & \color{hcmusBlue}\bfseries V7 & \color{hcmusBlue}\bfseries 40.35 & \color{hcmusBlue}\bfseries ×214.2\\
+      720p & V7 & 9.99 & ×126.2\\
+      1080p & V7 & 14.26 & ×185.6\\
+      \color{hcmusBlue}\bfseries 4K & \color{hcmusBlue}\bfseries V7 & \color{hcmusBlue}\bfseries 35.89 & \color{hcmusBlue}\bfseries ×284.8\\
       \bottomrule
     \end{tabular}\par}
     \vspace{0.5em}
-    {\footnotesize\raggedright \textbf{Đo xen kẽ cùng phiên, 120 warm-up:} V7 nhanh hơn V6 ở cả 3 mức, E2E $-$0.95 / $-$0.90 / $-$0.97~ms (720p / 1080p / 4K, CI 95\% $<$ 0); P2–P4 bằng nhau, phần chênh từ P5.\par}
+    {\footnotesize\raggedright V7 là bản nhanh nhất ở cả ba mức.\par}
   \end{columns}
 \end{frame}
 

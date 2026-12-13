@@ -179,8 +179,10 @@ def fig_summary_speedup():
     """Speedup E2E tích luỹ so V0 (slide 13 và phụ lục A0)."""
     fig, ax = figure(WIDE_SPEEDUP)
     versions = list(fs.GPU_VERSIONS)
+    top = 0
     for r in LEVELS:
         values = [MEAN[0].loc[r, "e2e_ms"] / MEAN[v].loc[r, "e2e_ms"] for v in versions]
+        top = max(top, *values)
         ax.plot(versions, values, marker="o", markersize=5, color=SHADES[r], linewidth=1.8, label=LABEL[r],
                 markeredgecolor="#333333", markeredgewidth=0.6)
         ax.annotate(f"×{values[-1]:.1f}", (versions[-1], values[-1]), xytext=(8, 0), textcoords="offset points",
@@ -189,7 +191,7 @@ def fig_summary_speedup():
              + "; E2E " + ", ".join(f"V{v} {MEAN[v].loc[r, 'e2e_ms']:.2f}" for v in fs.VERSIONS))
     ax.set_xticks(versions, [f"V{v}" for v in versions])
     ax.set_xlim(0.7, 8.1)
-    ax.set_ylim(0, 245)
+    ax.set_ylim(0, top * 1.1)
     style(ax, "Speedup so V0 (×)")
     legend_above(ax, 3)
     save(fig, "fig_summary_speedup.pdf")
