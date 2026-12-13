@@ -8,7 +8,7 @@
     \includegraphics[width=9.2cm]{fig_summary_speedup}
     \figcap{Speedup E2E so V0; T4 · mean 10 lượt · 3 cặp chuẩn}
     \column{0.37\textwidth}
-    {\small\textbf{\color{hcmusDark}Bản nhanh nhất mỗi mức}\par}
+    {\small\textbf{\color{hcmusDark}Bảng nộp (block, 1 warm-up)}\par}
     \vspace{0.4em}
     {\small\renewcommand{\arraystretch}{1.2}\setlength{\tabcolsep}{3pt}%
     \begin{tabular}{@{}llrr@{}}
@@ -21,7 +21,7 @@
       \bottomrule
     \end{tabular}\par}
     \vspace{0.5em}
-    {\footnotesize\raggedright 720p: V6~$\approx$~V7. P2–P4 dùng chung code và output, nhưng chính các kernel này lệch tới 23.5\%, theo cả hai chiều (Nsight) $\rightarrow$ chênh lệch đến từ lần đo, không từ V7; P5 của V7 vẫn giảm 5.00~$\rightarrow$~4.34~ms.\par}
+    {\footnotesize\raggedright \textbf{Đo xen kẽ cùng phiên, 120 warm-up:} V7 nhanh hơn V6 ở cả 3 mức, E2E $-$0.95 / $-$0.90 / $-$0.97~ms (720p / 1080p / 4K, CI 95\% $<$ 0); P2–P4 bằng nhau, phần chênh từ P5.\par}
   \end{columns}
 \end{frame}
 

@@ -123,7 +123,7 @@
 * **Lời thoại:**
   > Sau khi đo đủ cả 8 phiên bản, em bấm chạy ô tổng hợp ở **Mục 7** để xem bức tranh hiệu năng toàn cục trên cả 3 độ phân giải.
   >
-  > Như bảng và biểu đồ vừa vẽ *[đọc theo số vừa hiện — tham chiếu: 4K V7 ~40 ms đạt >210×, 1080p V7 ~15 ms đạt ~145×, 720p V6/V7 ~15–16 ms đạt ~66–71×]*: ở mức **4K**, thời gian chạy rút từ hơn 8 giây trên CPU xuống chỉ còn khoảng **40 mili-giây** trên V7, đạt mức tăng tốc **hơn 200 lần**; ở **1080p** còn khoảng **15 mili-giây** (**trên 140 lần**); còn ở **720p** đạt khoảng **15–16 mili-giây** (**gần 70 lần**, nơi V6 và V7 cho tốc độ tương đương nhau).
+  > Như bảng và biểu đồ vừa vẽ *[đọc theo số vừa hiện — tham chiếu: 4K V7 ~40 ms đạt >210×, 1080p V7 ~15 ms đạt ~145×, 720p V6/V7 ~15–16 ms đạt ~66–71×]*: ở mức **4K**, thời gian chạy rút từ hơn 8 giây trên CPU xuống chỉ còn khoảng **40 mili-giây** trên V7, đạt mức tăng tốc **hơn 200 lần**; ở **1080p** còn khoảng **15 mili-giây** (**trên 140 lần**); còn ở **720p** đạt khoảng **15–16 mili-giây** (**gần 70 lần**; ở mức này bảng đo theo block xếp V6 trước V7, nhưng phép đo xen kẽ ở ô ngay sau bảng nhiễu cho thấy V7 nhanh hơn V6 ở cả ba mức).
   >
   > Em xin lưu ý hai điểm quan trọng: thứ nhất, speedup này tính từ **trung bình cộng cả 3 cặp ảnh chuẩn** chứ không chọn riêng một cặp cao nhất; thứ hai, mức tăng tốc ở 4K cao hơn 720p không phải vì GPU chạy 4K nhanh hơn (thực tế 4K chậm gấp 2,5 lần 720p), mà vì thời gian CPU tăng quá nhanh khi số điểm ảnh tăng gấp 9 lần.
 
