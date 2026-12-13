@@ -50,11 +50,17 @@ Pipeline ghép hai ảnh RGB có vùng chồng lấp thành một panorama, vi�
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 
-**Chạy notebook.** Colab, runtime GPU, **Runtime → Run all**. Cell dưới clone mã nguồn tại tag `final` (`SOURCE_REF`), in commit đang chạy, cài thư viện và build bằng nvcc. Cell dữ liệu ở mục 2 tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; ZIP cùng tên upload vào **Files** được ưu tiên. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
+**Chạy notebook.** Colab, runtime GPU, **Runtime → Run all**. Cell thiết lập clone mã nguồn tại `SOURCE_REF` (mặc định tag `final` của bản nộp; lần đo lại này dùng nhánh `remeasure/v0-v7`), in commit đang chạy, cài thư viện và build bằng nvcc. Cell Google Drive phía trên là tuỳ chọn: chạy nó thì kết quả đã đo được backup mỗi 5 phút và Run all sau khi mất runtime đo tiếp từ cấu hình còn thiếu (`docs/remeasure_colab.md`). Cell dữ liệu ở mục 2 tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; ZIP cùng tên upload vào **Files** được ưu tiên. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
 """)
-code("setup", """# @title Thiết lập: clone source tại tag ghim, cài thư viện, build
+code("drive", """# @title (Tuỳ chọn) Google Drive: khôi phục phiên trước và backup output/final/ mỗi 5 phút
+# Không cần chạy tiếp sau khi mất runtime thì bỏ qua cell này. Cách chạy tiếp: docs/remeasure_colab.md.
+DRIVE_BACKUP = "/content/drive/MyDrive/Group09_remeasure"
+from google.colab import drive
+drive.mount("/content/drive")
+""")
+code("setup", """# @title Thiết lập: clone source tại SOURCE_REF, cài thư viện, build
 SOURCE_REPO = "https://github.com/TruongQuangPhat/cuda-image-stitching"
-SOURCE_REF = "final"  # tag của bản nộp
+SOURCE_REF = "remeasure/v0-v7"  # mặc định "final" (tag của bản nộp); tên nhánh hoặc tag đều được
 import subprocess
 import sys
 from pathlib import Path
@@ -65,10 +71,9 @@ if not (root / "src/final_setup.py").is_file():
     if not (root / ".git").is_dir():
         subprocess.run(["git", "clone", "--depth", "1", "--branch", SOURCE_REF, SOURCE_REPO, str(root)], check=True)
     else:
-        # Runtime đã có repo: lấy lại tag với --force để theo đúng vị trí tag hiện tại trên remote.
-        subprocess.run(["git", "-C", str(root), "fetch", "--depth", "1", "--force", "origin",
-                        f"refs/tags/{SOURCE_REF}:refs/tags/{SOURCE_REF}"], check=True)
-        subprocess.run(["git", "-C", str(root), "checkout", "--force", "--detach", f"refs/tags/{SOURCE_REF}"], check=True)
+        # Runtime đã có repo: lấy lại SOURCE_REF (tag hoặc nhánh) đúng vị trí hiện tại trên remote.
+        subprocess.run(["git", "-C", str(root), "fetch", "--depth", "1", "--force", "origin", SOURCE_REF], check=True)
+        subprocess.run(["git", "-C", str(root), "checkout", "--force", "--detach", "FETCH_HEAD"], check=True)
 commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 print("Source:", SOURCE_REF, "@", commit or "(không phải git checkout)")
 sys.path.insert(0, str(root / "src"))
@@ -76,7 +81,7 @@ for name in ("final_setup", "final_support"):
     sys.modules.pop(name, None)  # Run all on a reused runtime loads the code just checked out
 from final_setup import start
 report = start(root, SOURCE_REF)
-report.run("setup", report.setup)
+report.run("setup", lambda: report.setup(backup=globals().get("DRIVE_BACKUP")))
 """)
 
 md("""
@@ -147,12 +152,15 @@ V0 Final vì vậy được đo lại và là mẫu số của mọi speedup.
 | V0 | `std::chrono::high_resolution_clock` quanh từng stage |
 | V1–V7, stage và transfer | CUDA events quanh từng stage, H2D và D2H; `kernel_ms` là tổng các stage |
 | E2E | Đồng hồ host từ RGB đã decode đến khi toàn bộ panorama nằm trong bộ nhớ host; mốc cuối sau khi event D2H đã đồng bộ. Loại đọc/ghi đĩa và trace chẩn đoán |
-| Lượt đo | Một warm-up và `RUNS` lượt trong cùng tiến trình (in ở cell Thiết lập); báo mean, min và std |
+| Lượt đo | V0: 1 warm-up; V1–V7: `WARMUPS_GPU` = 120 warm-up; sau đó `RUNS` lượt đo trong cùng tiến trình (in ở cell Thiết lập); báo mean, min và std |
 | Ngoài kernel | `overhead_ms` = E2E − stage − H2D − D2H, tách thành `device_alloc_ms` (mọi `cudaMalloc` của lượt), `host_output_ms` (chuẩn bị buffer panorama phía host) và phần còn lại |
-| Warm-up | `cold_e2e_ms` là E2E của lần warm-up, đặt cạnh E2E các lượt đo |
-| Profiling | Nsight Systems cho mỗi bản GPU ngay sau khi đo (cặp chuẩn đầu tiên, 4K; thêm 720p cho V5–V7) |
+| Warm-up | `cold_e2e_ms` là E2E của lần chạy đầu tiên (warm-up đầu), đặt cạnh E2E các lượt đo |
+| Xung GPU | nvidia-smi ghi xung SM, nhiệt độ, công suất và cờ lý do hạ xung mỗi 100 ms suốt notebook (`output/final/gpu_log.csv`) |
+| Profiling | Nsight Systems cho mỗi bản GPU ngay sau khi đo (cặp chuẩn đầu tiên, 4K; thêm 720p cho V5–V7), cùng 120 warm-up; trace chỉ ghi `RUNS` lượt đo nên cột "theo lượt" là tổng chia `RUNS` |
 
-Mỗi dòng kết quả ghi tên GPU; mọi version chạy trên cùng host, cùng binary và cùng phiên đo.
+Mỗi dòng kết quả ghi tên GPU và phiên đo; mọi version chạy trên cùng loại GPU từ cùng source.
+
+**Giao thức đo lại.** Bản nộp đo mọi version với 1 warm-up. Thí nghiệm warm-up ở 720p (`docs/analysis/step5/`) và phiên đo xen kẽ V6/V7 ở cả ba mức (`docs/analysis/interleaved/`, tổng hợp ở `docs/analysis/p2_p4_offset.md`, Mục 5–6) cho thấy với 1 warm-up một phần tiến trình GPU đo khi xung SM chưa lên tối đa, còn với 120 warm-up không còn tiến trình nào như vậy; số liệu in ở cell đo xen kẽ, mục 7. Lần đo này vì vậy chạy 120 warm-up cho V1–V7; V0 chạy CPU nên giữ 1 warm-up. Thuật toán và tham số trong `src/params.h` không đổi. Nsight cũng chạy 120 warm-up; CLI gọi `cudaProfilerStart`/`cudaProfilerStop` quanh vòng đo và Nsight chạy với `--capture-range=cudaProfilerApi`, nên trace chỉ chứa các lượt đo. Cell kiểm tra xung ở mục 7 ghép từng lượt đo của V1–V7 với mẫu nvidia-smi gần nhất và tách lượt dưới xung tối đa thành chưa tăng xung (không cờ hoặc chỉ cờ idle 0x1) và power cap (cờ 0x4). Mỗi cấu hình (version, cặp, mức) ghi kết quả ngay khi đo xong; chạy lại notebook bỏ qua cấu hình đã có kết quả hợp lệ cùng source, và cell Thiết lập từ chối chạy tiếp khi source, GPU hoặc giao thức khác phiên trước.
 
 ### Kiểm tra tính đúng
 
@@ -272,7 +280,7 @@ for k, (bottleneck, idea, install) in SECTIONS.items():
        + (" Phân tích đặt speedup của P5 cạnh số match ở từng mức." if k == 7 else ""))
     run_cell(f"analysis_v{k}", f"(e) {ANALYSIS[k]}", f"report.optimization_analysis({k})")
     if k == 5:
-        md("Cell dưới tách phần tiết kiệm của V5 theo `host_output_ms`, `d2h_ms` và `device_alloc_ms`, kèm số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt theo Nsight. Trace Nsight gồm warm-up, nơi V5 cấp phát workspace.")
+        md("Cell dưới tách phần tiết kiệm của V5 theo `host_output_ms`, `d2h_ms` và `device_alloc_ms`, kèm số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt đo theo Nsight. Trace Nsight chỉ gồm các lượt đo; V5 cấp phát workspace ở warm-up đầu, ngoài trace.")
         run_cell("allocation_v5", "(e) Workspace bền: lượt đo, warm-up và phần tiết kiệm", "report.allocation_analysis()")
     remark(f"V{k}")
 
@@ -287,9 +295,13 @@ md("""
 """)
 run_cell("noise", "Các trường hợp bản sau chậm hơn", "report.noise()")
 md("""
-**Đo xen kẽ V6/V7 (phiên bổ sung).** Số ở các cell trên đo theo block tuần tự: mỗi version chạy 1 warm-up rồi 10 lượt liền nhau, xong version này mới tới version sau. Để xác định bản nhanh nhất ở từng mức, nhóm đo thêm một phiên Colab T4 riêng sau khi nộp: 20 vòng × 3 mức × 3 cặp × {V6, V7} × warm-up {1, 120}. Trong mỗi vòng, V6 và V7 chạy xen kẽ với thứ tự đổi kiểu ABBA giữa các vòng; thứ tự ba mức xoay vòng và hai mức warm-up xen kẽ, nên hai bản chịu cùng trạng thái máy. Hiệu V7 − V6 lấy trên median 10 lượt của hai tiến trình cùng vòng, cùng cặp; CI 95% bootstrap 10.000 mẫu trên 60 cặp vòng. Một bản nhanh hơn khi CI nằm hẳn một phía của 0. nvidia-smi ghi xung SM và cờ lý do hạ xung của NVML mỗi 100 ms; xung thấp được tách thành chưa tăng xung (không cờ hoặc chỉ idle) và power cap. Cell dưới chỉ đọc bảng đã lưu trong `docs/analysis/interleaved/` và `docs/analysis/step5/` (thí nghiệm xung ở 720p), không chạy GPU. Số của phiên bổ sung không thay số ở các cell trên, và chỉ hiệu V7 − V6 được dùng để so sánh. Chi tiết và lệnh tái tạo nằm ở `docs/analysis/p2_p4_offset.md`, Mục 5–6.
+**Đo xen kẽ V6/V7 (phiên bổ sung).** Số ở các cell trên đo theo block tuần tự: mỗi version chạy warm-up (120 lượt với V1–V7) rồi 10 lượt liền nhau, xong version này mới tới version sau. Trước lần đo lại này, nhóm đã đo một phiên Colab T4 riêng sau khi nộp để so V6 và V7: 20 vòng × 3 mức × 3 cặp × {V6, V7} × warm-up {1, 120}. Trong mỗi vòng, V6 và V7 chạy xen kẽ với thứ tự đổi kiểu ABBA giữa các vòng; thứ tự ba mức xoay vòng và hai mức warm-up xen kẽ, nên hai bản chịu cùng trạng thái máy. Hiệu V7 − V6 lấy trên median 10 lượt của hai tiến trình cùng vòng, cùng cặp; CI 95% bootstrap 10.000 mẫu trên 60 cặp vòng. Một bản nhanh hơn khi CI nằm hẳn một phía của 0. nvidia-smi ghi xung SM và cờ lý do hạ xung của NVML mỗi 100 ms; xung thấp được tách thành chưa tăng xung (không cờ hoặc chỉ idle) và power cap. Cell dưới chỉ đọc bảng đã lưu trong `docs/analysis/interleaved/` và `docs/analysis/step5/` (thí nghiệm xung ở 720p), không chạy GPU. Phiên bổ sung là một phiên đo khác với các cell trên; chỉ hiệu V7 − V6 của nó được dùng để đối chiếu. Chi tiết và lệnh tái tạo nằm ở `docs/analysis/p2_p4_offset.md`, Mục 5–6.
 """)
 run_cell("interleaved", "Đo xen kẽ V6/V7 trong phiên bổ sung", "report.interleaved()")
+md("""
+**Xung GPU trong lần đo này.** Cell dưới ghép từng lượt đo của V1–V7 với mẫu nvidia-smi gần nhất (cách không quá 100 ms) và đếm theo version × mức số tiến trình và số lượt dưới xung SM cao nhất của phiên, tách theo cờ NVML: (i) chưa tăng xung — không cờ, hoặc chỉ cờ idle 0x1; (ii) power cap — cờ 0x4. Với 120 warm-up, loại (i) phải bằng 0 hoặc rất nhỏ; cell in cảnh báo cho mọi lượt loại (i). Loại (ii) so được giữa các version ở cùng mức.
+""")
+run_cell("clock_check", "Xung SM của các lượt đo V1–V7", "report.clock_check()")
 remark("so sánh cuối")
 
 md("""
@@ -327,17 +339,14 @@ md("""
 ## 9. Kết luận
 
 **Kết quả.**
-- Song song hoá đưa E2E ở 4K từ 8642.15 ms (V0) xuống 40.35 ms ở V7 (×214.2); ở 1080p V7 đạt 15.46 ms (×145.4); ở 720p bảng đo theo block ghi V6 15.11 ms và V7 16.19 ms (×71.0 và ×66.3).
-- Đo xen kẽ V6/V7 trong cùng một phiên bổ sung với 120 warm-up: V7 nhanh hơn V6 ở cả 720p, 1080p và 4K, hiệu E2E −0.952 [−1.201, −0.919], −0.901 [−1.064, −0.816] và −0.973 [−1.283, −0.774] ms (CI 95%). P2–P4 của hai bản bằng nhau, phần chênh đến từ P5. V7 là bản nhanh nhất ở cả ba mức.
-- V1–V7 đạt mọi tiêu chí so với V0 trên 9 cấu hình standard; V5 giống V4 và V6 giống V5 từng byte.
-- `night_challenging` thất bại ở V0–V7 với cùng lý do; nguyên nhân nằm ở dữ liệu và mô hình homography, không ở song song hoá.
+<!-- NHẬN XÉT: Mục 9 — Kết quả (viết lại từ output của lần đo lại) -->
 
 **Bài học.**
 - Profiling quyết định thứ tự tối ưu: mỗi bản nhắm thành phần đứng đầu trong số đo của bản trước.
 - FP64 đắt trên GPU phổ thông: Harris bằng tổng số nguyên và render FP32 giảm thời gian kernel mà giữ kết quả.
 - Kernel có số thread cố định (`describe`, `selectModel<<<1,1>>>`) không tăng theo độ phân giải và nổi lên ở ảnh nhỏ; chia việc theo warp/block xử lý chúng mà không đổi kết quả.
 - Khi kernel đã nhanh, cấp phát và output phía host chiếm phần lớn E2E; workspace bền loại phần này khỏi các lần gọi sau lần đầu.
-- So hai bản GPU cần đo xen kẽ trong cùng phiên và ghi xung SM cùng cờ lý do hạ xung. Đo theo block với 1 warm-up xếp V6 trước V7 ở 720p; đo xen kẽ với 120 warm-up cho V7 nhanh hơn ở mọi mức. Trong phiên đo xen kẽ, số tiến trình chưa tăng xung giảm từ 34/120 xuống 0/120 ở 720p và từ 60/120 xuống 0/120 ở 1080p khi tăng từ 1 lên 120 warm-up; ở 4K, power cap hạ xung như nhau cho hai bản.
+<!-- NHẬN XÉT: Mục 9 — Bài học về đo (viết lại từ output của lần đo lại) -->
 """)
 run_cell("lessons", "Số liệu cho bài học", "report.lessons()")
 md("""
