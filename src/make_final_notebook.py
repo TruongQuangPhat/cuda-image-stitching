@@ -50,6 +50,8 @@ Pipeline ghép hai ảnh RGB có vùng chồng lấp thành một panorama, vi�
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 
+Số liệu trong notebook được đo ở commit `48ff73f`; tag `final` tái tạo được kết quả.
+
 **Chạy notebook.** Colab, runtime GPU, **Runtime → Run all**. Cell dưới clone mã nguồn tại tag `final` (`SOURCE_REF`), in commit đang chạy, cài thư viện và build bằng nvcc. Cell dữ liệu ở mục 2 tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; ZIP cùng tên upload vào **Files** được ưu tiên. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
 """)
 code("setup", """# @title Thiết lập: clone source tại tag ghim, cài thư viện, build
@@ -147,9 +149,9 @@ V0 Final vì vậy được đo lại và là mẫu số của mọi speedup.
 | V0 | `std::chrono::high_resolution_clock` quanh từng stage |
 | V1–V7, stage và transfer | CUDA events quanh từng stage, H2D và D2H; `kernel_ms` là tổng các stage |
 | E2E | Đồng hồ host từ RGB đã decode đến khi toàn bộ panorama nằm trong bộ nhớ host; mốc cuối sau khi event D2H đã đồng bộ. Loại đọc/ghi đĩa và trace chẩn đoán |
-| Lượt đo | Một warm-up và `RUNS` lượt trong cùng tiến trình (in ở cell Thiết lập); báo mean, min và std |
+| Lượt đo | V0 chạy 1 lượt warm-up, V1–V7 chạy 120 lượt warm-up, rồi 10 lượt đo trong cùng tiến trình (in ở cell Thiết lập); báo mean, min và std |
 | Ngoài kernel | `overhead_ms` = E2E − stage − H2D − D2H, tách thành `device_alloc_ms` (mọi `cudaMalloc` của lượt), `host_output_ms` (chuẩn bị buffer panorama phía host) và phần còn lại |
-| Warm-up | `cold_e2e_ms` là E2E của lần warm-up, đặt cạnh E2E các lượt đo |
+| Warm-up | `cold_e2e_ms` là E2E của lần warm-up đầu tiên, đặt cạnh E2E các lượt đo |
 | Profiling | Nsight Systems cho mỗi bản GPU ngay sau khi đo (cặp chuẩn đầu tiên, 4K; thêm 720p cho V5–V7) |
 
 Mỗi dòng kết quả ghi tên GPU; mọi version chạy trên cùng host, cùng binary và cùng phiên đo.
@@ -272,24 +274,20 @@ for k, (bottleneck, idea, install) in SECTIONS.items():
        + (" Phân tích đặt speedup của P5 cạnh số match ở từng mức." if k == 7 else ""))
     run_cell(f"analysis_v{k}", f"(e) {ANALYSIS[k]}", f"report.optimization_analysis({k})")
     if k == 5:
-        md("Cell dưới tách phần tiết kiệm của V5 theo `host_output_ms`, `d2h_ms` và `device_alloc_ms`, kèm số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt theo Nsight. Trace Nsight gồm warm-up, nơi V5 cấp phát workspace.")
+        md("Cell dưới tách phần tiết kiệm của V5 theo `host_output_ms`, `d2h_ms` và `device_alloc_ms`, kèm số lần `cudaMalloc`/`cudaMallocHost` mỗi lượt đo theo Nsight. Trace Nsight chỉ gồm các lượt đo; V5 cấp phát workspace ở lần warm-up đầu tiên.")
         run_cell("allocation_v5", "(e) Workspace bền: lượt đo, warm-up và phần tiết kiệm", "report.allocation_analysis()")
     remark(f"V{k}")
 
 md("""
 ## 7. So sánh cuối cùng
 
-Cell dưới mở bằng bản nhanh nhất ở từng mức; khi bản có mean thấp nhất không phải bản cuối và phần chậm hơn của bản cuối nằm trọn trong các stage nó không sửa, dòng tóm tắt ghi hai bản tương đương. Chart tổng hợp dùng các cấu hình thành công ở cả V0–V7 và lấy tỷ số của thời gian trung bình. Breakdown của bản có E2E thấp nhất tách stage, transfer và các phần ngoài kernel. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
+Cell dưới mở bằng bản nhanh nhất ở từng mức. Chart tổng hợp dùng các cấu hình thành công ở cả V0–V7 và lấy tỷ số của thời gian trung bình. Breakdown của bản có E2E thấp nhất tách stage, transfer và các phần ngoài kernel. Thời gian từng lượt nằm trong `output/final/timings_v*.csv`.
 """)
 run_cell("results", "Bảng speedup, charts và breakdown", "report.results()")
 md("""
-**Nhiễu đo.** Cell dưới liệt kê mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean, với mean, min, std và thành phần đổi nhiều nhất. Khi min của bản sau vẫn thấp hơn, chênh lệch mean đến từ dao động giữa các lượt; khi output giống bản trước từng byte, chênh lệch không đến từ phép tính. Khi min của bản sau cũng cao hơn và thành phần đổi nhiều nhất là stage bản sau không sửa, chênh lệch là độ lệch giữa hai block đo: mỗi version chạy 10 lượt liền nhau trong một block riêng, nên trung bình không khử được độ lệch chung của block.
+**Nhiễu đo.** Cell dưới liệt kê mọi cấu hình mà bản sau chậm hơn bản trước theo E2E mean, với mean, min, std và thành phần đổi nhiều nhất. Khi min của bản sau vẫn thấp hơn, chênh lệch mean đến từ dao động giữa các lượt; khi output giống bản trước từng byte, chênh lệch không đến từ phép tính.
 """)
 run_cell("noise", "Các trường hợp bản sau chậm hơn", "report.noise()")
-md("""
-**Đo xen kẽ V6/V7 (phiên bổ sung).** Số ở các cell trên đo theo block tuần tự: mỗi version chạy 1 warm-up rồi 10 lượt liền nhau, xong version này mới tới version sau. Để xác định bản nhanh nhất ở từng mức, nhóm đo thêm một phiên Colab T4 riêng sau khi nộp: 20 vòng × 3 mức × 3 cặp × {V6, V7} × warm-up {1, 120}. Trong mỗi vòng, V6 và V7 chạy xen kẽ với thứ tự đổi kiểu ABBA giữa các vòng; thứ tự ba mức xoay vòng và hai mức warm-up xen kẽ, nên hai bản chịu cùng trạng thái máy. Hiệu V7 − V6 lấy trên median 10 lượt của hai tiến trình cùng vòng, cùng cặp; CI 95% bootstrap 10.000 mẫu trên 60 cặp vòng. Một bản nhanh hơn khi CI nằm hẳn một phía của 0. nvidia-smi ghi xung SM và cờ lý do hạ xung của NVML mỗi 100 ms; xung thấp được tách thành chưa tăng xung (không cờ hoặc chỉ idle) và power cap. Cell dưới chỉ đọc bảng đã lưu trong `docs/analysis/interleaved/` và `docs/analysis/step5/` (thí nghiệm xung ở 720p), không chạy GPU. Số của phiên bổ sung không thay số ở các cell trên, và chỉ hiệu V7 − V6 được dùng để so sánh. Chi tiết và lệnh tái tạo nằm ở `docs/analysis/p2_p4_offset.md`, Mục 5–6.
-""")
-run_cell("interleaved", "Đo xen kẽ V6/V7 trong phiên bổ sung", "report.interleaved()")
 remark("so sánh cuối")
 
 md("""
@@ -327,8 +325,7 @@ md("""
 ## 9. Kết luận
 
 **Kết quả.**
-- Song song hoá đưa E2E ở 4K từ 8642.15 ms (V0) xuống 40.35 ms ở V7 (×214.2); ở 1080p V7 đạt 15.46 ms (×145.4); ở 720p bảng đo theo block ghi V6 15.11 ms và V7 16.19 ms (×71.0 và ×66.3).
-- Đo xen kẽ V6/V7 trong cùng một phiên bổ sung với 120 warm-up: V7 nhanh hơn V6 ở cả 720p, 1080p và 4K, hiệu E2E −0.952 [−1.201, −0.919], −0.901 [−1.064, −0.816] và −0.973 [−1.283, −0.774] ms (CI 95%). P2–P4 của hai bản bằng nhau, phần chênh đến từ P5. V7 là bản nhanh nhất ở cả ba mức.
+- Song song hoá đưa E2E ở 4K từ 10222.68 ms (V0) xuống 35.89 ms ở V7 (×284.8); ở 1080p V7 đạt 14.26 ms (×185.6); ở 720p V7 đạt 9.99 ms (×126.2). V7 là bản nhanh nhất ở cả ba mức.
 - V1–V7 đạt mọi tiêu chí so với V0 trên 9 cấu hình standard; V5 giống V4 và V6 giống V5 từng byte.
 - `night_challenging` thất bại ở V0–V7 với cùng lý do; nguyên nhân nằm ở dữ liệu và mô hình homography, không ở song song hoá.
 
@@ -337,7 +334,6 @@ md("""
 - FP64 đắt trên GPU phổ thông: Harris bằng tổng số nguyên và render FP32 giảm thời gian kernel mà giữ kết quả.
 - Kernel có số thread cố định (`describe`, `selectModel<<<1,1>>>`) không tăng theo độ phân giải và nổi lên ở ảnh nhỏ; chia việc theo warp/block xử lý chúng mà không đổi kết quả.
 - Khi kernel đã nhanh, cấp phát và output phía host chiếm phần lớn E2E; workspace bền loại phần này khỏi các lần gọi sau lần đầu.
-- So hai bản GPU cần đo xen kẽ trong cùng phiên và ghi xung SM cùng cờ lý do hạ xung. Đo theo block với 1 warm-up xếp V6 trước V7 ở 720p; đo xen kẽ với 120 warm-up cho V7 nhanh hơn ở mọi mức. Trong phiên đo xen kẽ, số tiến trình chưa tăng xung giảm từ 34/120 xuống 0/120 ở 720p và từ 60/120 xuống 0/120 ở 1080p khi tăng từ 1 lên 120 warm-up; ở 4K, power cap hạ xung như nhau cho hai bản.
 """)
 run_cell("lessons", "Số liệu cho bài học", "report.lessons()")
 md("""

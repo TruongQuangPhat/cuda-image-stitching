@@ -63,6 +63,11 @@ Mọi lệnh tái tạo chạy từ gốc repo. Các script chỉ đọc bản s
 - **Tái tạo:** `python3 src/analyze_interleaved.py`
 - **Notebook Colab:** [`interleaved/interleaved_experiment.ipynb`](interleaved/interleaved_experiment.ipynb); hướng dẫn ở [`interleaved/colab_interleaved_experiment.md`](interleaved/colab_interleaved_experiment.md).
 
+## 4. Áp dụng vào bản đo lại V0–V7
+
+- Giao thức 120 warm-up cho V1–V7 (V0 giữ 1 warm-up), trace Nsight chỉ gồm các lượt đo, đã được áp dụng cho lần đo lại V0–V7 ở commit `48ff73f`; kết quả nằm trong `Group09_Final.ipynb`. Hướng dẫn chạy: [`remeasure_colab.md`](remeasure_colab.md).
+- `src/analyze_offset.py` và `analyze_interleaved.py --write-reference` đọc dữ liệu của bản nộp; sau lần đo lại, dữ liệu đó không còn ở `output/final/`.
+
 ## Script
 
 | Script | Vai trò |

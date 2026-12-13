@@ -1,6 +1,9 @@
 // Final CLI and the single-thread reference V0. Disk I/O is outside pipeline timing.
 #include "pipeline.h"
 #include "geometry.h"
+#ifdef STITCHING_CUDA
+#include <cuda_profiler_api.h>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -232,6 +235,10 @@ int runFinal(int argc, char** argv) {
         // for V5+ this is the call that allocates the persistent workspace.
         const PipelineResult cold = execute();
         for (int w = 1; w < warmups; ++w) execute(); // extra warm-ups (--warmups > 1), untimed
+#ifdef STITCHING_CUDA
+        // nsys --capture-range=cudaProfilerApi records only the timed runs; outside a profiler these calls do nothing.
+        if (config.version) (void)cudaProfilerStart();
+#endif
         int timed_allocations = 0;
         std::vector<std::array<double,12>> rows;
         PipelineResult result;
@@ -244,6 +251,7 @@ int runFinal(int argc, char** argv) {
             timed_allocations += result.workspace_allocations;
         }
 #ifdef STITCHING_CUDA
+        if (config.version) (void)cudaProfilerStop();
         releaseCudaWorkspace();
 #endif
         io::writeImage(argv[3],result.panorama);

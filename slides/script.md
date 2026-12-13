@@ -31,55 +31,55 @@ Dataset gồm bốn cặp ảnh: tòa F cơ sở 2 của trường, VNG Campus, 
 
 **Người nói:** Phát · **Thời lượng:** 0:35
 
-V0 là bản tuần tự: mỗi stage là một vòng lặp trên một luồng CPU. P1, P2 và P6 duyệt từng pixel; P3 và P4 duyệt từng keypoint; P5 thử lần lượt 2.000 hypothesis RANSAC. Vì vậy chi phí các stage theo pixel tăng theo diện tích ảnh. Biểu đồ cho thấy P2 chiếm 55.5% E2E ở 720p, 63.8% ở 1080p và 69.4% ở 4K, nơi E2E là 8642.15 ms. P2 là mục tiêu đầu tiên.
+V0 là bản tuần tự: mỗi stage là một vòng lặp trên một luồng CPU. P1, P2 và P6 duyệt từng pixel; P3 và P4 duyệt từng keypoint; P5 thử lần lượt 2.000 hypothesis RANSAC. Vì vậy chi phí các stage theo pixel tăng theo diện tích ảnh. Biểu đồ cho thấy P2 chiếm 56.0% E2E ở 720p, 64.5% ở 1080p và 70.3% ở 4K, nơi E2E là 10222.68 ms. P2 là mục tiêu đầu tiên.
 
 ## Slide 6 — V1 — Sáu stage trên GPU
 
 **Người nói:** Phát · **Thời lượng:** 0:35
 
-V1 đưa cả sáu stage lên GPU bằng kernel cơ bản. P1, P2 và P6 giao mỗi pixel cho một thread; P3 và P4 giao mỗi keypoint cho một thread; P5 giao mỗi hypothesis cho một thread. Hai điểm còn tuần tự: P2 sort mọi pixel của mỗi octave bằng Thrust, và một thread duy nhất chọn model. E2E ở 4K còn 170.16 ms, nhanh ×50.8 so với V0.
+V1 đưa cả sáu stage lên GPU bằng kernel cơ bản. P1, P2 và P6 giao mỗi pixel cho một thread; P3 và P4 giao mỗi keypoint cho một thread; P5 giao mỗi hypothesis cho một thread. Hai điểm còn tuần tự: P2 sort mọi pixel của mỗi octave bằng Thrust, và một thread duy nhất chọn model. E2E ở 4K còn 182.75 ms, nhanh ×55.9 so với V0.
 
 ## Slide 7 — V2 — Gom corner trước sort
 
 **Người nói:** Phúc · **Thời lượng:** 0:40
 
-Nsight của V1 ở 4K xếp Thrust sort hạng nhất với 35.1% thời gian kernel. V2 đổi cách chuẩn bị dữ liệu cho sort theo ba bước. FAST và NMS đánh dấu corner trên ảnh. Một bộ đếm atomic gom các corner đó thành mảng liên tục. Sau đó chỉ sort mảng corner và chọn top keypoint như V1, nên lượng dữ liệu cần sort giảm mạnh. P2 nhanh ×2.1 ở 4K, từ 91.39 xuống 43.55 ms.
+Nsight của V1 ở 4K xếp Thrust sort hạng nhất với 36.3% thời gian kernel. V2 đổi cách chuẩn bị dữ liệu cho sort theo ba bước. FAST và NMS đánh dấu corner trên ảnh. Một bộ đếm atomic gom các corner đó thành mảng liên tục. Sau đó chỉ sort mảng corner và chọn top keypoint như V1, nên lượng dữ liệu cần sort giảm mạnh. P2 nhanh ×2.3 ở 4K, từ 98.91 xuống 43.49 ms.
 
 ## Slide 8 — V3 — Harris bằng tổng số nguyên
 
 **Người nói:** Phúc · **Thời lượng:** 0:40
 
-Sau V2, kernel Harris + NMS chiếm 45.5% thời gian kernel ở 4K, vì Harris cộng bằng FP64, vốn chậm trên Tesla T4. Harris cần ba tổng có trọng số trên cửa sổ 7×7: tổng có trọng số của bình phương gradient theo x, của bình phương gradient theo y, và của tích hai gradient. Gradient là hiệu hai byte và trọng số binomial là số nguyên, nên V3 cộng ba tổng này chính xác bằng int32, rồi chỉ chia một lần cho hằng chuẩn hoá để tính response Harris. P2 nhanh ×3.4 ở 4K; response trùng V0.
+Sau V2, kernel Harris + NMS chiếm 45.1% thời gian kernel ở 4K, vì Harris cộng bằng FP64, vốn chậm trên Tesla T4. Harris cần ba tổng có trọng số trên cửa sổ 7×7: tổng có trọng số của bình phương gradient theo x, của bình phương gradient theo y, và của tích hai gradient. Gradient là hiệu hai byte và trọng số binomial là số nguyên, nên V3 cộng ba tổng này chính xác bằng int32, rồi chỉ chia một lần cho hằng chuẩn hoá để tính response Harris. P2 nhanh ×3.5 ở 4K; response trùng V0.
 
 ## Slide 9 — V4 — Render FP32
 
 **Người nói:** Phước · **Thời lượng:** 0:40
 
-Sau V3, kernel render của P6 chiếm 48.5% thời gian kernel ở 4K. Mỗi thread xử lý một pixel output: chiếu ngược pixel đó qua H về ảnh nguồn, nội suy bilinear và tính trọng số feather. V4 giữ nguyên thuật toán này, chỉ đổi kiểu số từ FP64 sang FP32. P6 nhanh ×15.5 ở 4K, từ 23.79 xuống 1.54 ms, và output vẫn đạt mọi tiêu chí so với V0. Lúc này cấp phát và output chiếm 44.3% E2E.
+Sau V3, kernel render của P6 chiếm 49.4% thời gian kernel ở 4K. Mỗi thread xử lý một pixel output: chiếu ngược pixel đó qua H về ảnh nguồn, nội suy bilinear và tính trọng số feather. V4 giữ nguyên thuật toán này, chỉ đổi kiểu số từ FP64 sang FP32. P6 nhanh ×16.8 ở 4K, từ 22.70 xuống 1.35 ms, và output vẫn đạt mọi tiêu chí so với V0. Lúc này cấp phát và output chiếm 47.9% E2E.
 
 ## Slide 10 — V5 — Workspace bền
 
 **Người nói:** Phước · **Thời lượng:** 0:45
 
-V5 nhắm vào cấp phát và output. Ở lần gọi đầu, V5 cấp phát vùng nhớ GPU và vùng tạm cho Thrust một lần. Output dùng bộ nhớ host pinned đã cấp phát sẵn, nên D2H chép thẳng vào đó. Các lần gọi sau tái sử dụng toàn bộ, không cấp phát lại. Ở 4K, thành phần cấp phát và output giảm từ 31.55 xuống 3.45 ms, tức nhanh ×9.1. Output giống V4 từng byte.
+V5 nhắm vào cấp phát và output. Ở lần gọi đầu, V5 cấp phát vùng nhớ GPU và vùng tạm cho Thrust một lần. Output dùng bộ nhớ host pinned đã cấp phát sẵn, nên D2H chép thẳng vào đó. Các lần gọi sau tái sử dụng toàn bộ, không cấp phát lại. Ở 4K, thành phần cấp phát và output giảm từ 33.14 xuống 3.45 ms, tức nhanh ×9.6. Output giống V4 từng byte.
 
 ## Slide 11 — V6 — Một warp mỗi keypoint
 
 **Người nói:** Phát · **Thời lượng:** 0:40
 
-Ở 720p sau V5, kernel descriptor chiếm 31.0% thời gian kernel, vì mỗi thread tự tính cả descriptor. V6 giao mỗi keypoint cho một warp 32 thread. Mỗi thread cộng moment trên một cột của patch, rồi warp gộp lại để tính góc. Sau đó, mỗi vòng 32 thread làm 32 phép so sánh và ghép thành 32 bit; tám vòng cho đủ 256 bit. P3 nhanh ×3.8 ở 720p, từ 5.97 xuống 1.56 ms. Output giống V5 từng byte.
+Ở 720p sau V5, kernel descriptor chiếm 30.3% thời gian kernel, vì mỗi thread tự tính cả descriptor. V6 giao mỗi keypoint cho một warp 32 thread. Mỗi thread cộng moment trên một cột của patch, rồi warp gộp lại để tính góc. Sau đó, mỗi vòng 32 thread làm 32 phép so sánh và ghép thành 32 bit; tám vòng cho đủ 256 bit. P3 nhanh ×3.3 ở 720p, từ 3.62 xuống 1.09 ms. Output giống V5 từng byte.
 
 ## Slide 12 — V7 — RANSAC hợp tác
 
 **Người nói:** Phát · **Thời lượng:** 0:45
 
-Sau V6, kernel chọn model trên một thread chiếm 19.5% thời gian kernel ở 720p. V7 chia P5 cho warp và block. Mỗi warp chấm điểm một hypothesis trên mọi match. Một block 256 thread chọn model tốt nhất bằng reduction, gom inlier và cộng ma trận refine song song; một thread giải hệ 9×9. P5 nhanh ×1.2 đến ×1.4. Khi đo xen kẽ V6 và V7 trong cùng một phiên bổ sung, E2E của V7 nhanh hơn V6 từ 0.90 đến 0.97 ms ở cả ba mức; slide sau nói rõ.
+Sau V6, kernel chọn model trên một thread chiếm 19.3% thời gian kernel ở 720p. V7 chia P5 cho warp và block. Mỗi warp chấm điểm một hypothesis trên mọi match. Một block 256 thread chọn model tốt nhất bằng reduction, gom inlier và cộng ma trận refine song song; một thread giải hệ 9×9. P5 nhanh ×1.4 đến ×1.5.
 
 ## Slide 13 — Tổng hợp hiệu năng
 
 **Người nói:** Phúc · **Thời lượng:** 0:40
 
-Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản nhanh nhất ở mỗi mức. Ở 1080p, V7 đạt 15.46 ms, tức ×145.4. Ở 4K, V7 đạt 40.35 ms, tức ×214.2 so với V0. Bảng này là số đã nộp, đo theo block tuần tự với 1 warm-up: mỗi bản chạy 10 lượt liền nhau trong một lần đo riêng. Ở 720p, bảng ghi V6 15.11 ms và V7 16.19 ms, nhưng phần chênh nằm ở P2 đến P4, các stage hai bản dùng chung code và cho cùng output; đó là độ lệch giữa hai lần đo. Để biết bản nào nhanh hơn, nhóm đo thêm một phiên, chạy V6 và V7 xen kẽ trong cùng phiên với 120 warm-up. Kết quả: V7 nhanh hơn V6 ở cả ba mức, E2E giảm 0.95 ms ở 720p, 0.90 ms ở 1080p và 0.97 ms ở 4K, khoảng tin cậy 95% đều nằm dưới 0. P2 đến P4 của hai bản bằng nhau; phần chênh đến từ P5.
+Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản nhanh nhất ở mỗi mức. V7 nhanh nhất ở cả ba mức: 9.99 ms ở 720p, tức ×126.2; 14.26 ms ở 1080p, tức ×185.6; và 35.89 ms ở 4K, tức ×284.8 so với V0. Speedup tăng theo độ phân giải vì thời gian V0 tăng theo số pixel, còn bản GPU có phần chi phí gần cố định.
 
 ## Slide 14 — Pipeline trên một cặp ảnh
 
@@ -103,7 +103,7 @@ Cặp challenge chụp trong điều kiện thiếu sáng; ảnh trên slide đ�
 
 **Người nói:** Phát · **Thời lượng:** 0:35
 
-Kết luận gồm bốn ý. Kết quả: ảnh 4K giảm từ 8642.15 ms xuống 40.35 ms, tức ×214.2 trên T4. Tính đúng: V1 đến V7 cho cùng keypoint và match như V0, H lệch không quá 1 px. Hiệu quả nhất là bỏ FP64, P6 nhanh ×15.5, và cắt chi phí cấp phát, ×9.1. Giới hạn: ảnh thiếu sáng làm H suy biến, và ở 4K transfer chiếm 35.8% E2E. Nhóm rút ra ba bài học: tối ưu theo profiling, FP64 đắt trên T4, và phải đo cả chi phí ngoài kernel.
+Kết luận gồm bốn ý. Kết quả: ảnh 4K giảm từ 10222.68 ms xuống 35.89 ms, tức ×284.8 trên T4. Tính đúng: V1 đến V7 cho cùng keypoint và match như V0, H lệch không quá 1 px. Hiệu quả nhất là bỏ FP64, P6 nhanh ×16.8, và cắt chi phí cấp phát, ×9.6. Giới hạn: ảnh thiếu sáng làm H suy biến, và ở 4K transfer chiếm 41.1% E2E. Nhóm rút ra ba bài học: tối ưu theo profiling, FP64 đắt trên T4, và phải đo cả chi phí ngoài kernel.
 
 ## Slide 18 — Cảm ơn
 

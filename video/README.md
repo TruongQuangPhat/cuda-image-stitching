@@ -11,4 +11,4 @@ Thư mục này gom toàn bộ phần trình bày thành **2 file kịch bản c
 ## Quy ước thuyết trình
 - **Đại diện trình bày:** Xưng hô thống nhất là **`em`**, mở đầu và kết thúc có câu đại diện cho **Nhóm 09**.
 - **Chuẩn bị trước khi quay Phần 2–4:** Chỉ cần mở sẵn file [Group09_Final.ipynb](../Group09_Final.ipynb) trên Google Colab (chọn GPU **T4**), không cần tải thêm mã nguồn hay ảnh thủ công vì cell thiết lập đầu tiên sẽ tự tải repo và dữ liệu.
-- **Lưu ý khi quay cell đo CPU (`V0`):** Cell đo V0 trên GPU/CPU Colab mất khoảng `6–7 phút` thực tế cho CPU (đặc biệt ảnh 4K `8642.15 ms × 10 lượt`); giữ nguyên vài giây đầu khi chạy để làm bằng chứng rồi cắt phần chờ trong hậu kỳ.
+- **Lưu ý khi quay cell đo CPU (`V0`):** Cell đo V0 trên GPU/CPU Colab mất khoảng `8 phút` thực tế cho CPU (đặc biệt ảnh 4K `10222.68 ms × 11 lượt`); các cell đo GPU mất khoảng `1,5–3 phút` mỗi cell; giữ nguyên vài giây đầu khi chạy để làm bằng chứng rồi cắt phần chờ trong hậu kỳ.
