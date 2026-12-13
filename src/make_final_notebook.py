@@ -50,11 +50,11 @@ Pipeline ghép hai ảnh RGB có vùng chồng lấp thành một panorama, vi�
 
 **Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
 
-**Chạy notebook.** Colab, runtime GPU, **Runtime → Run all**. Cell dưới clone mã nguồn tại tag `v-final` (`SOURCE_REF`), in commit đang chạy, cài thư viện và build bằng nvcc. Cell dữ liệu ở mục 2 tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; ZIP cùng tên upload vào **Files** được ưu tiên. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
+**Chạy notebook.** Colab, runtime GPU, **Runtime → Run all**. Cell dưới clone mã nguồn tại tag `final` (`SOURCE_REF`), in commit đang chạy, cài thư viện và build bằng nvcc. Cell dữ liệu ở mục 2 tải `Group09_Dataset.zip` từ [GitHub Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final) và kiểm SHA-256; ZIP cùng tên upload vào **Files** được ưu tiên. Ô cuối lưu notebook có outputs, PDF/HTML và ZIP kết quả.
 """)
 code("setup", """# @title Thiết lập: clone source tại tag ghim, cài thư viện, build
 SOURCE_REPO = "https://github.com/TruongQuangPhat/cuda-image-stitching"
-SOURCE_REF = "v-final"  # tag của bản nộp
+SOURCE_REF = "final"  # tag của bản nộp
 import subprocess
 import sys
 from pathlib import Path
@@ -337,7 +337,7 @@ md("""
 - FP64 đắt trên GPU phổ thông: Harris bằng tổng số nguyên và render FP32 giảm thời gian kernel mà giữ kết quả.
 - Kernel có số thread cố định (`describe`, `selectModel<<<1,1>>>`) không tăng theo độ phân giải và nổi lên ở ảnh nhỏ; chia việc theo warp/block xử lý chúng mà không đổi kết quả.
 - Khi kernel đã nhanh, cấp phát và output phía host chiếm phần lớn E2E; workspace bền loại phần này khỏi các lần gọi sau lần đầu.
-- So hai bản GPU cần đo xen kẽ trong cùng phiên và ghi xung SM cùng cờ lý do hạ xung. Đo theo block với 1 warm-up xếp V6 trước V7 ở 720p; đo xen kẽ với 120 warm-up cho V7 nhanh hơn ở mọi mức. Ở thí nghiệm xung 720p, 17/120 tiến trình có lượt ở xung thấp với 1 warm-up và 0/120 với 120 warm-up; ở 4K, power cap hạ xung như nhau cho hai bản.
+- So hai bản GPU cần đo xen kẽ trong cùng phiên và ghi xung SM cùng cờ lý do hạ xung. Đo theo block với 1 warm-up xếp V6 trước V7 ở 720p; đo xen kẽ với 120 warm-up cho V7 nhanh hơn ở mọi mức. Trong phiên đo xen kẽ, số tiến trình chưa tăng xung giảm từ 34/120 xuống 0/120 ở 720p và từ 60/120 xuống 0/120 ở 1080p khi tăng từ 1 lên 120 warm-up; ở 4K, power cap hạ xung như nhau cho hai bản.
 """)
 run_cell("lessons", "Số liệu cho bài học", "report.lessons()")
 md("""
