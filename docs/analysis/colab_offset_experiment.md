@@ -96,7 +96,7 @@ print(open("build/final_build_hashes.json").read()[:400])
 
 ### (5) Chạy biến thể warmups=1, 20 và 120, in tiến độ
 
-Một lệnh chạy cả ba biến thể (đây cũng là mặc định của script). Trong mỗi vòng, với từng cặp, ba mức warm-up chạy xen kẽ, và V6/V7 đổi thứ tự kiểu ABBA giữa các vòng. Nhờ vậy ba biến thể cùng chịu điều kiện máy như nhau, và vòng đầu tiên ghi được giai đoạn GPU khởi động.
+Một lệnh chạy cả ba biến thể. Mặc định của script nay là đo xen kẽ ba mức độ phân giải (Mục 6), nên lệnh ghi rõ `--resolutions small`. Trong mỗi vòng, với từng cặp, ba mức warm-up chạy xen kẽ, và V6/V7 đổi thứ tự kiểu ABBA giữa các vòng. Nhờ vậy ba biến thể cùng chịu điều kiện máy như nhau, và vòng đầu tiên ghi được giai đoạn GPU khởi động.
 
 - nvidia-smi được ghi mỗi 100 ms suốt thời gian chạy: clocks.sm, clocks.mem, temperature.gpu, power.draw, pstate, utilization.gpu và lý do hạ xung.
 - Kết quả nằm trong `output/offset_experiment/default_w1-20-120/`.
@@ -105,11 +105,11 @@ Một lệnh chạy cả ba biến thể (đây cũng là mặc định của sc
 
 ```python
 # (5) 20 vòng × 3 cặp 720p × warmups {1, 20, 120} × {V6, V7} = 360 tiến trình, mỗi tiến trình 10 lượt đo.
-!python3 src/offset_experiment.py --warmups 1 20 120 --rounds 20
+!python3 src/offset_experiment.py --resolutions small --warmups 1 20 120 --rounds 20
 # Chạy tuần tự (thay cho lệnh trên; mỗi mức ghi vào thư mục riêng default_w1, default_w20, default_w120):
-# !python3 src/offset_experiment.py --warmups 1 --rounds 20
-# !python3 src/offset_experiment.py --warmups 20 --rounds 20
-# !python3 src/offset_experiment.py --warmups 120 --rounds 20
+# !python3 src/offset_experiment.py --resolutions small --warmups 1 --rounds 20
+# !python3 src/offset_experiment.py --resolutions small --warmups 20 --rounds 20
+# !python3 src/offset_experiment.py --resolutions small --warmups 120 --rounds 20
 ```
 
 ### (6) Nén kết quả thành offset_results.zip và tải về

@@ -302,8 +302,8 @@ def main():
         base = Path(tmp)
         extract(args.zip, base)
         folder = next((base / "output/offset_experiment").glob("default_w*"))
-        runs = pd.read_csv(folder / "runs.csv")
-        gpu = oe.read_gpu(folder / "gpu_samples.csv")
+        runs = pd.read_csv(folder / "runs.csv").assign(resolution="small")  # bước 5 chỉ đo 720p; cột cần cho oe.corr_clock_p4
+        gpu = oe.read_gpu(folder / "gpu_samples.csv", 0)  # summary.json của bước 5 chưa ghi độ lệch UTC; dời ngay dưới đây
         # read_gpu đọc timestamp theo giờ địa phương của máy đang chạy; dời về giờ của máy Colab bằng cặp (timestamp, t_gpu) đã ghép sẵn trong runs.csv
         utc = lambda s: pd.to_datetime(s.astype(str).str.strip(), format="%Y/%m/%d %H:%M:%S.%f").astype("int64") / 1e9
         shift = (runs.t_gpu - utc(runs.timestamp)).median()
