@@ -236,7 +236,7 @@ Chi tiết theo trace (10 lượt đo):
    - [ĐO] Số chính vẫn là số đo thô: ở 720p, mean P5 giảm 5.00 → 4.34 ms (−13.3%).
    - [SUY LUẬN] Nhận xét phụ: nếu quy về tốc độ qua P4 (giả định P5 co giãn theo P4), median P5/P4 giảm 3.674 → 2.735 (−25.6%). Nếu giả định đúng, số thô đang đánh giá thấp mức lợi của V7 ở P5 tại 720p. Con số −25.6% không nên thay số đo thô.
 
-**Thí nghiệm bổ sung:** thiết kế và chỗ điền số ở Mục 5. Các cell chạy trên Colab ở `docs/analysis/colab_offset_experiment.md`.
+**Thí nghiệm bổ sung:** thiết kế và chỗ điền số ở Mục 5. Chạy trên Colab bằng notebook `docs/analysis/offset_experiment.ipynb` (Run all); bản văn bản của các cell ở `docs/analysis/colab_offset_experiment.md`.
 
 - **cudaDeviceScheduleBlockingSync:** mình không tìm thấy biến môi trường nào của CUDA runtime đặt được cờ này. Muốn có nó phải sửa code, gọi `cudaSetDeviceFlags(cudaDeviceScheduleBlockingSync)` trước lời gọi CUDA đầu tiên, ví dụ ở đầu `cudaEnvironment()` trong src/cuda_stitching.cu. Theo yêu cầu, mình **chưa sửa**.
   - [SUY LUẬN] Thí nghiệm này chỉ cần nếu muốn kiểm phần ~1 ms rảnh của P2; với độ lệch giữa hai khối thì không cần, vì phần rảnh đó không tạo ra độ lệch.
@@ -271,13 +271,13 @@ Chi tiết theo trace (10 lượt đo):
 
 ### 5.2 Thiết kế
 
-- **Phạm vi:** 20 vòng × 3 cặp 720p × warm-up {1, 20} × {V6, V7} = **240 tiến trình**. Mỗi tiến trình gồm N warm-up và 10 lượt đo, như notebook.
-- **Thứ tự:** trong mỗi vòng, hai mức warm-up chạy xen kẽ theo từng cặp, để cùng chịu điều kiện máy như nhau. Thứ tự V6/V7 đảo kiểu ABBA giữa các vòng.
+- **Phạm vi:** 20 vòng × 3 cặp 720p × warm-up {1, 20, 120} × {V6, V7} = **360 tiến trình**. Mỗi tiến trình gồm N warm-up và 10 lượt đo, như notebook.
+- **Thứ tự:** trong mỗi vòng, ba mức warm-up chạy xen kẽ theo từng cặp, để cùng chịu điều kiện máy như nhau. Thứ tự V6/V7 đảo kiểu ABBA giữa các vòng.
 - **Ghi log:** nvidia-smi ghi `clocks.sm, clocks.mem, temperature.gpu, power.draw, pstate, utilization.gpu` và lý do hạ xung (`clocks_event_reasons.active`, hoặc tên cũ `clocks_throttle_reasons.active`) mỗi 100 ms. Tải CPU lấy từ `/proc/stat` và `/proc/loadavg`, cũng mỗi 100 ms.
 - **Ghép xung với từng lượt:** thời điểm của lượt k được ước lượng bằng mtime(metrics.json) trừ tổng E2E của các lượt sau nó. Mỗi lượt được ghép với mẫu nvidia-smi gần nhất trong phạm vi ±100 ms; cột `sample_gap_ms` ghi khoảng cách giữa hai mốc.
   - [SUY LUẬN] Ở 720p một lượt dài ~15–17 ms (median E2E ở Bước 2), nên một mẫu 100 ms phủ khoảng 5–6 lượt. Bảng (a) và (b) vì thế chỉ có độ phân giải cỡ vài lượt.
-- **Độ dài warm-up:** [SUY LUẬN] 20 warm-up ở 720p mất khoảng 0.3–0.4 s (20 × 15–17 ms). Trong Nsight, pha chậm kéo dài đến lượt đo 7, tức khoảng 8 lần chạy kể cả warm-up. Nếu 20 warm-up chưa đủ, chạy thêm `--warmups 1 120` (~2 s).
-- **Kết quả:** `output/offset_experiment/default_w1-20/` gồm `runs.csv`, `gpu_samples.csv`, `cpu_samples.csv`, `corr_clock_p4.csv`, `run_order.csv`, `paired_diff.csv` và `summary.json`.
+- **Độ dài warm-up:** [SUY LUẬN] Ở 720p, 20 warm-up mất khoảng 0.3–0.4 s và 120 warm-up khoảng 1.8–2.0 s (mỗi lần 15–17 ms). Trong Nsight, pha chậm kéo dài đến lượt đo 7, tức khoảng 8 lần chạy kể cả warm-up. Mức 120 dùng để kiểm trường hợp pha chậm phụ thuộc thời gian chứ không phụ thuộc số lần chạy.
+- **Kết quả:** `output/offset_experiment/default_w1-20-120/` gồm `runs.csv`, `gpu_samples.csv`, `cpu_samples.csv`, `corr_clock_p4.csv`, `run_order.csv`, `paired_diff.csv` và `summary.json`.
 
 ### 5.3 Kết quả (chờ số)
 
@@ -289,6 +289,7 @@ Chi tiết theo trace (10 lượt đo):
 |---|---|---|---|---|---|---|
 | 1 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
 | 20 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+| 120 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
 
 **(b) Theo thứ tự lượt trong tiến trình** (`run_order.csv`; median qua 60 tiến trình mỗi ô):
 
@@ -298,6 +299,8 @@ Chi tiết theo trace (10 lượt đo):
 | 1 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
 | 20 | V6 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ / ⟨…⟩ |
 | 20 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
+| 120 | V6 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ / ⟨…⟩ |
+| 120 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
 
 **(c) Hiệu V7 − V6 theo cặp vòng** (`paired_diff.csv`, hàng ALL; median của từng tiến trình, ghép theo (warm-up, cặp, vòng); n = 60 mỗi ô):
 
@@ -305,14 +308,15 @@ Chi tiết theo trace (10 lượt đo):
 |---|---|---|---|---|---|
 | 1 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
 | 20 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+| 120 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
 
 Theo từng cặp: xem các hàng `pair_id` trong `paired_diff.csv`.
 
 ### 5.4 Cách đọc (tiêu chí định trước, chưa áp dụng)
 
 - **H3 (xung SM) được xác nhận** nếu (a) cho Spearman(clocks.sm, P4) âm rõ ở warm-up 1, và (b) cho thấy lượt có P4 cao trùng với lượt có xung SM thấp. Kết luận lúc đó: ⟨…⟩.
-- **Warm-up dài loại được pha chậm** nếu ở warm-up 20, P4 theo thứ tự lượt gần như phẳng và số bước nhanh lên gần 0. Kết luận: ⟨…⟩.
-- **Độ lệch V6/V7 ở Mục 2 là do khối đo, không do code,** nếu hiệu P2, P3, P4 ở (c) có median gần 0 và IQR bao quanh 0 ở cả hai mức warm-up, trong khi P5 vẫn khác. Kết luận: ⟨…⟩.
+- **Warm-up dài loại được pha chậm** nếu ở warm-up 20 hoặc 120, P4 theo thứ tự lượt gần như phẳng và số bước nhanh lên gần 0. Kết luận: ⟨…⟩.
+- **Độ lệch V6/V7 ở Mục 2 là do khối đo, không do code,** nếu hiệu P2, P3, P4 ở (c) có median gần 0 và IQR bao quanh 0 ở mọi mức warm-up, trong khi P5 vẫn khác. Kết luận: ⟨…⟩.
 - Nếu không tiêu chí nào thỏa: ⟨…⟩.
 
 ### 5.5 Hạn chế đã biết

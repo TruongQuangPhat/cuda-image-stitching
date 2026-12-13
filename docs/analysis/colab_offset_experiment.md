@@ -1,6 +1,8 @@
 # Chạy thí nghiệm bước 5 trên Colab (độ lệch P2–P4 V6/V7)
 
-Dùng cho Mục 5 của `docs/analysis/p2_p4_offset.md`. Copy lần lượt từng cell dưới đây vào một notebook Colab mới rồi chạy theo thứ tự.
+**Mở notebook trên Colab:** https://colab.research.google.com/github/TruongQuangPhat/cuda-image-stitching/blob/analysis/p2-p4-offset/docs/analysis/offset_experiment.ipynb
+
+Dùng cho Mục 5 của `docs/analysis/p2_p4_offset.md`. Notebook `docs/analysis/offset_experiment.ipynb` chứa đúng 6 cell dưới đây, chạy bằng *Runtime → Run all*. Nếu không dùng notebook, có thể copy lần lượt từng cell vào một notebook Colab mới.
 
 ## Trước khi bắt đầu
 
@@ -19,9 +21,9 @@ Dùng cho Mục 5 của `docs/analysis/p2_p4_offset.md`. Copy lần lượt từ
 | (2) | Clone và checkout | 10–30 s |
 | (3) | Cài thư viện, tải và chuẩn bị dataset | 2–4 phút |
 | (4) | Build nvcc | 1–3 phút |
-| (5) | 240 tiến trình, mỗi tiến trình 2–4 s (khởi tạo CUDA, warm-up và 10 lượt, ghi PNG panorama, kiểm hash) | 10–16 phút |
+| (5) | 360 tiến trình (120 cho mỗi mức warm-up 1, 20, 120). Mỗi tiến trình mất 2–4 s cho phần cố định (khởi tạo CUDA, 10 lượt đo, ghi PNG panorama, kiểm hash), cộng thời gian warm-up: khoảng 0.3 s với 20 lượt và 1.8–2.0 s với 120 lượt (mỗi lượt 720p ~15–17 ms) | 17–29 phút |
 | (6) | Nén và tải về | < 1 phút |
-| | **Tổng** | **khoảng 15–25 phút** |
+| | **Tổng** | **khoảng 20–40 phút** |
 
 Cell (5) in ra tiến độ sau mỗi tiến trình, kèm thời gian còn lại ước tính theo tốc độ thực tế.
 
@@ -92,27 +94,27 @@ print(" ".join(command))
 print(open("build/final_build_hashes.json").read()[:400])
 ```
 
-### (5) Chạy biến thể warmups=1 và warmups=20, in tiến độ
+### (5) Chạy biến thể warmups=1, 20 và 120, in tiến độ
 
-Một lệnh chạy cả hai biến thể. Trong mỗi vòng, với từng cặp, warmups=1 và warmups=20 chạy xen kẽ, và V6/V7 đổi thứ tự kiểu ABBA giữa các vòng. Nhờ vậy cả hai biến thể cùng chịu điều kiện máy như nhau, và vòng đầu tiên ghi được giai đoạn GPU khởi động. nvidia-smi được ghi mỗi 100 ms (clocks.sm, clocks.mem, temperature.gpu, power.draw, pstate, utilization.gpu, lý do hạ xung) suốt thời gian chạy.
+Một lệnh chạy cả ba biến thể (đây cũng là mặc định của script). Trong mỗi vòng, với từng cặp, ba mức warm-up chạy xen kẽ, và V6/V7 đổi thứ tự kiểu ABBA giữa các vòng. Nhờ vậy ba biến thể cùng chịu điều kiện máy như nhau, và vòng đầu tiên ghi được giai đoạn GPU khởi động.
 
-```python
-# (5) 20 vòng × 3 cặp 720p × warmups {1, 20} × {V6, V7} = 240 tiến trình, mỗi tiến trình 10 lượt đo.
-!python3 src/offset_experiment.py --warmups 1 20 --rounds 20
-```
-
-Nếu muốn chạy tuần tự (toàn bộ warmups=1 xong rồi mới đến warmups=20), dùng hai lệnh dưới đây thay cho lệnh trên. Khi đó biến thể thứ hai chạy lúc GPU đã nóng sẵn, nên khác biệt giữa hai biến thể bị lẫn với thời điểm chạy. Kết quả nằm trong hai thư mục riêng `default_w1` và `default_w20`.
+- nvidia-smi được ghi mỗi 100 ms suốt thời gian chạy: clocks.sm, clocks.mem, temperature.gpu, power.draw, pstate, utilization.gpu và lý do hạ xung.
+- Kết quả nằm trong `output/offset_experiment/default_w1-20-120/`.
+- Khi chạy xong, script in ba bảng: (a) `corr_clock_p4`, (b) `run_order` và (c) `paired_diff`.
+- Nếu muốn chạy tuần tự từng mức, dùng các lệnh đang để dạng comment trong cell, thay cho lệnh chính. Khi đó các biến thể sau chạy lúc GPU đã nóng sẵn, nên khác biệt giữa chúng bị lẫn với thời điểm chạy.
 
 ```python
+# (5) 20 vòng × 3 cặp 720p × warmups {1, 20, 120} × {V6, V7} = 360 tiến trình, mỗi tiến trình 10 lượt đo.
+!python3 src/offset_experiment.py --warmups 1 20 120 --rounds 20
+# Chạy tuần tự (thay cho lệnh trên; mỗi mức ghi vào thư mục riêng default_w1, default_w20, default_w120):
 # !python3 src/offset_experiment.py --warmups 1 --rounds 20
 # !python3 src/offset_experiment.py --warmups 20 --rounds 20
+# !python3 src/offset_experiment.py --warmups 120 --rounds 20
 ```
-
-Khi chạy xong, script in ba bảng: (a) `corr_clock_p4`, (b) `run_order` và (c) `paired_diff`.
 
 ### (6) Nén kết quả thành offset_results.zip và tải về
 
-ZIP gồm toàn bộ `output/offset_experiment/` trừ ảnh `panorama.png` (240 ảnh, quá nặng):
+ZIP gồm toàn bộ `output/offset_experiment/` trừ ảnh `panorama.png` (360 ảnh, quá nặng):
 
 - `runs.csv`: timings từng lượt kèm mẫu GPU và tải CPU.
 - `gpu_samples.csv`: log nvidia-smi.

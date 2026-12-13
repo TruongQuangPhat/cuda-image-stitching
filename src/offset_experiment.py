@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Thí nghiệm bước 5 cho docs/analysis/p2_p4_offset.md: V6/V7 đo xen kẽ ở 720p, hai mức warm-up, kèm log nvidia-smi.
+"""Thí nghiệm bước 5 cho docs/analysis/p2_p4_offset.md: V6/V7 đo xen kẽ ở 720p, ba mức warm-up, kèm log nvidia-smi.
 
-Hướng dẫn Colab đầy đủ: docs/analysis/colab_offset_experiment.md. Trong thư mục repo, sau khi dataset đã chuẩn bị:
+Hướng dẫn Colab: docs/analysis/offset_experiment.ipynb (Run all) hoặc docs/analysis/colab_offset_experiment.md.
+Trong thư mục repo, sau khi dataset đã chuẩn bị:
 
-    python3 src/offset_experiment.py --build                  # build lại rồi đo (mặc định: warm-up 1 và 20, 20 vòng)
-    python3 src/offset_experiment.py --warmups 1 20 --rounds 20
+    python3 src/offset_experiment.py --build                  # build lại rồi đo (mặc định: warm-up 1, 20, 120; 20 vòng)
+    python3 src/offset_experiment.py --warmups 1 20 120 --rounds 20
     python3 src/offset_experiment.py --taskset 0              # biến thể: ghim tiến trình vào CPU 0
     python3 src/offset_experiment.py --lock-sm-clock 1590     # biến thể: khóa xung SM (cần root; VM có thể từ chối)
     python3 src/offset_experiment.py --dry-run                # tự kiểm phần phân tích, không cần GPU
@@ -17,7 +18,7 @@ Thời điểm từng lượt (để ghép với mẫu nvidia-smi) là ước l�
 kết thúc vào khoảng mtime(metrics.json) − tổng E2E của các lượt sau nó. Sai số gồm thời gian host giữa các lượt và
 thời gian ghi panorama .ppm (vài ms đến vài chục ms), nhỏ hơn chu kỳ lấy mẫu 100 ms.
 
-Kết quả trong output/offset_experiment/<variant>_w<mức warm-up>/ (ví dụ default_w1-20):
+Kết quả trong output/offset_experiment/<variant>_w<mức warm-up>/ (ví dụ default_w1-20-120):
   runs.csv          mỗi dòng một lượt đo: timings, thời điểm ước lượng, mẫu GPU gần nhất, tải CPU
   gpu_samples.csv   log nvidia-smi thô;  cpu_samples.csv: /proc/stat và /proc/loadavg mỗi 100 ms
   corr_clock_p4.csv (a) tương quan clocks.sm ~ p4_ms theo lượt, từng mức warm-up
@@ -223,7 +224,7 @@ def measure(args, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--warmups", type=int, nargs="+", default=[1, 20], help="các mức warm-up, chạy xen kẽ trong mỗi vòng")
+    ap.add_argument("--warmups", type=int, nargs="+", default=[1, 20, 120], help="các mức warm-up, chạy xen kẽ trong mỗi vòng")
     ap.add_argument("--rounds", type=int, default=20)
     ap.add_argument("--runs", type=int, default=10, help="lượt đo mỗi tiến trình (như notebook)")
     ap.add_argument("--taskset", help="danh sách CPU cho taskset -c, ví dụ 0")
