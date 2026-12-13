@@ -2,13 +2,9 @@
 
 Numerical algorithms stay in C++/CUDA; this module only runs the CLI, checks outputs and prints tables.
 
-Giao thức đo (đo lại V0–V7): V1–V7 chạy WARMUPS_GPU = 120 lượt không đo rồi RUNS lượt đo trong cùng tiến trình; V0 chạy CPU
-nên giữ 1 warm-up. Lý do: với 1 warm-up một phần tiến trình GPU đo khi xung SM chưa lên tối đa, với 120 warm-up không còn
-tiến trình nào như vậy (docs/analysis/step5/ — thí nghiệm warm-up 1/20/120 ở 720p; docs/analysis/interleaved/ — đo xen kẽ
-V6/V7 ở 720p, 1080p, 4K; tổng hợp ở docs/analysis/p2_p4_offset.md, Mục 5–6). Nsight cũng chạy 120 warm-up và chỉ ghi RUNS
-lượt đo (CLI gọi cudaProfilerStart/Stop quanh vòng đo). nvidia-smi ghi xung SM và cờ lý do hạ xung suốt notebook
-(gpu_log.csv) để clock_check() ghép với từng lượt đo. Mỗi cấu hình ghi kết quả ngay khi xong; chạy lại bỏ qua cấu hình đã
-có kết quả hợp lệ và từ chối chạy tiếp khi source hoặc GPU khác phiên trước.
+Giao thức đo: V0 chạy 1 warm-up, V1–V7 chạy WARMUPS_GPU = 120 warm-up, rồi RUNS lượt đo trong cùng tiến trình. Nsight
+dùng cùng số warm-up và chỉ ghi RUNS lượt đo (CLI gọi cudaProfilerStart/Stop quanh vòng đo). Mỗi cấu hình ghi kết quả ngay
+khi xong; chạy lại bỏ qua cấu hình đã có kết quả hợp lệ và từ chối chạy tiếp khi source hoặc GPU khác phiên trước.
 """
 import hashlib
 import json
@@ -19,7 +15,6 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
 import time
 import uuid
 import zipfile
@@ -86,10 +81,7 @@ PROFILE_SIZES = {v: ("large", "small") if v >= 5 else ("large",) for v in GPU_VE
 # output giống hệt bản trước từng byte.
 IDENTICAL_TO = {5: 4, 6: 5}
 RUNS = 10
-WARMUPS_GPU = 120  # lý do: docstring của module
-GPU_LOG = "gpu_log.csv"
-BACKUP_EVERY_S = 300
-BACKUP_MAX_PNG = 10 * 2**20  # backup bỏ PNG lớn hơn mức này; panorama của dataset nhỏ hơn 5 MB
+WARMUPS_GPU = 120
 
 
 def warmups_of(version):
@@ -282,19 +274,8 @@ def source_commit():
         return None
 
 
-GPU_SAMPLER = None
-BACKUP = {"folder": None, "copied": {}, "copies": 0, "error": None}
-
-
-def setup(backup=None):
-    """Build, ghi môi trường và bắt đầu ghi nvidia-smi vào output/final/gpu_log.csv.
-
-    backup: thư mục Drive của cell tuỳ chọn. Có kết quả của phiên trước thì chép về output/final/ trước khi kiểm tra;
-    sau đó backup output/final/ mỗi BACKUP_EVERY_S giây. Kết quả cũ chỉ được dùng tiếp khi cùng source và cùng GPU."""
-    global GPU_SAMPLER
-    if backup:
-        restored = sync(Path(backup), OUT, restore=True)
-        print(f"Khôi phục {restored} file từ {backup}.")
+def setup():
+    """Build và ghi môi trường. Kết quả cũ trong output/final/ chỉ được dùng tiếp khi cùng source, GPU và giao thức."""
     command = runner.build()
     commit = source_commit()
     gpu = runner.command(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]).strip()
@@ -312,7 +293,7 @@ def setup(backup=None):
         if changed:
             raise RuntimeError(f"output/final/ có kết quả của phiên trước khác phiên này về {', '.join(changed)}; không chạy tiếp. "
                                f"Phiên trước: {first.get('source_ref')} @ {first.get('source_commit')}, GPU {first.get('gpu')}. "
-                               "Đo lại từ đầu: xoá output/final/ (và thư mục backup trên Drive).")
+                               "Đo lại từ đầu: xoá output/final/.")
         info["sessions"].append(session)
     else:
         info = {"platform": platform.platform(), "python": sys.version, "build_command": command, "source_sha256": sources(),
@@ -320,66 +301,12 @@ def setup(backup=None):
                 "compiler": runner.command([os.environ.get("STITCH_NVCC", "nvcc"), "--version"]),
                 "runs": RUNS, "warmups_v0": 1, "warmups_gpu": WARMUPS_GPU, "sessions": [session]}
     path.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
-    start_gpu_log()
-    if backup:
-        start_backup(Path(backup))
     print("Build thành công. GPU:", gpu)
     print("Source:", SOURCE_REF, "→ commit", commit)
     print("Session:", SESSION)
     for i, s in enumerate(info["sessions"][:-1], 1):
         print(f"Chạy tiếp sau phiên {i}: {s['session']} ({s['utc']}, {s['source_ref']} @ {s['source_commit']}).")
     print(f"Mỗi cấu hình: V0 1 warm-up, V1–V7 {WARMUPS_GPU} warm-up, rồi {RUNS} lượt đo trong cùng tiến trình.")
-    if backup:
-        print(f"Backup output/final/ sang {backup} mỗi {BACKUP_EVERY_S // 60} phút (bỏ PNG > {BACKUP_MAX_PNG >> 20} MB).")
-
-
-def start_gpu_log():
-    """Một tiến trình nvidia-smi chạy nền, ghi nối tiếp; Run all lần nữa trong cùng runtime thay tiến trình cũ."""
-    global GPU_SAMPLER
-    from offset_experiment import GpuSampler
-    subprocess.run(["pkill", "-f", "nvidia-smi --query-gpu=timestamp"], capture_output=True)
-    GPU_SAMPLER = GpuSampler(OUT / GPU_LOG)
-
-
-def sync(source, target, restore=False):
-    """Chép file mới hoặc đã đổi từ source sang target qua file tạm. Khôi phục chỉ chép file chưa có ở target;
-    backup bỏ PNG lớn hơn BACKUP_MAX_PNG. BACKUP["copied"] nhớ (size, mtime) của file local đã có bản ở Drive."""
-    copied, count = BACKUP["copied"], 0
-    if not source.is_dir():
-        return 0
-    for path in sorted(p for p in source.rglob("*") if p.is_file() and not p.name.endswith(".part")):
-        dest = target / path.relative_to(source)
-        local = dest if restore else path
-        if restore and dest.exists():
-            continue
-        if not restore and ((path.suffix == ".png" and path.stat().st_size > BACKUP_MAX_PNG)
-                            or copied.get(path) == (path.stat().st_size, path.stat().st_mtime_ns)):
-            continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        part = dest.with_name(dest.name + ".part")
-        shutil.copyfile(path, part)
-        os.replace(part, dest)
-        copied[local] = (local.stat().st_size, local.stat().st_mtime_ns)
-        count += 1
-    return count
-
-
-def start_backup(folder):
-    for thread in threading.enumerate():  # Run all lần nữa: dừng luồng backup của module cũ
-        if thread.name == "group09-backup":
-            thread.halt.set()
-    BACKUP["folder"] = folder
-
-    def loop():
-        while not halt.wait(BACKUP_EVERY_S):
-            try:
-                BACKUP["copies"] += sync(OUT, folder)
-            except Exception as error:  # Drive mất kết nối: thử lại ở chu kỳ sau, báo ở finish()
-                BACKUP["error"] = f"{type(error).__name__}: {error}"
-    halt = threading.Event()
-    thread = threading.Thread(target=loop, name="group09-backup", daemon=True)
-    thread.halt = halt
-    thread.start()
 
 
 def download_dataset():
@@ -1379,94 +1306,6 @@ def noise():
         display(pd.DataFrame(cases))
 
 
-def clock_runs():
-    """Mỗi lượt đo V1–V7 kèm mẫu nvidia-smi gần nhất (cách ≤ 100 ms). Giờ giữa lượt lùi từ t_end (lúc CLI ghi panorama, ngay sau
-    lượt cuối) theo E2E của các lượt sau nó, như phiên đo xen kẽ."""
-    from offset_experiment import read_gpu
-    environment = json.loads((OUT / "environment.json").read_text(encoding="utf-8"))
-    gpu = read_gpu(OUT / GPU_LOG, environment["sessions"][0]["utc_offset_s"])
-    reason = next(c for c in gpu.columns if c.startswith("clocks_") and c.endswith("reasons_active"))
-    gpu = gpu.rename(columns={reason: "reasons"})[["t", "clocks_sm", "reasons"]].sort_values("t")
-    runs = pd.concat([pd.read_csv(OUT / f"timings_v{v}.csv") for v in GPU_VERSIONS], ignore_index=True)
-    key = ["version", "pair_id", "resolution"]
-    runs = runs.sort_values([*key, "run"])
-    after = runs.groupby(key).e2e_ms.transform(lambda x: x[::-1].cumsum()[::-1]) - runs.e2e_ms
-    runs["t_mid"] = runs.t_end - (after + runs.e2e_ms / 2) / 1000
-    runs = pd.merge_asof(runs.sort_values("t_mid"), gpu, left_on="t_mid", right_on="t", direction="nearest", tolerance=0.1)
-    mask = runs.reasons.astype(str).str.strip().map(lambda s: int(s, 16) if s.startswith("0x") else -1)
-    runs["low"] = runs.clocks_sm < gpu.clocks_sm.max()
-    runs["ramp"] = runs.low & (mask >= 0) & ((mask & ~0x1) == 0)  # không cờ hoặc chỉ GpuIdle: chưa tăng xung xong
-    runs["power_cap"] = runs.low & (mask >= 0) & ((mask & 0x4) > 0)  # SwPowerCap
-    return runs.sort_values([*key, "run"]).reset_index(drop=True), gpu
-
-
-def clock_check():
-    """Xung SM của các lượt đo V1–V7 theo version × mức; lượt dưới xung cao nhất của phiên tách theo cờ NVML thành
-    (i) chưa tăng xung (không cờ, hoặc chỉ idle 0x1) và (ii) power cap (0x4), như docs/analysis/p2_p4_offset.md Mục 6."""
-    runs, gpu = clock_runs()
-    top = gpu.clocks_sm.max()
-    process = runs.groupby(["version", "resolution", "pair_id"]).agg(low=("low", "any"), ramp=("ramp", "any"), cap=("power_cap", "any"))
-    table = runs.groupby(["version", "resolution"]).agg(
-        warmups=("warmups", "first"), runs=("run", "size"), matched=("clocks_sm", "count"), runs_low=("low", "sum"),
-        runs_ramp=("ramp", "sum"), runs_power_cap=("power_cap", "sum"), clock_median=("clocks_sm", "median"),
-        clock_min=("clocks_sm", "min"))
-    table = table.join(process.groupby(["version", "resolution"]).agg(
-        processes=("low", "size"), processes_low=("low", "sum"), processes_ramp=("ramp", "sum"), processes_power_cap=("cap", "sum")))
-    table = table.reset_index()
-    table["resolution"] = pd.Categorical(table.resolution, list(SIZES))
-    table = table.sort_values(["resolution", "version"])
-    table.to_csv(OUT / "clock_check.csv", index=False)
-    print(SUMMARY)
-    print(f"- {len(gpu)} mẫu nvidia-smi; xung SM cao nhất của phiên {top:.0f} MHz. "
-          f"{int(table.matched.sum())}/{int(table.runs.sum())} lượt đo V1–V7 ghép được với mẫu cách ≤ 100 ms.")
-    for resolution, t in table.groupby("resolution", observed=True):
-        print(f"- {LABELS[resolution]}: {int(t.processes_low.sum())}/{int(t.processes.sum())} tiến trình có lượt dưới {top:.0f} MHz "
-              f"({int(t.runs_low.sum())}/{int(t.runs.sum())} lượt); chưa tăng xung {int(t.processes_ramp.sum())} tiến trình "
-              f"({int(t.runs_ramp.sum())} lượt), power cap {int(t.processes_power_cap.sum())} tiến trình ({int(t.runs_power_cap.sum())} lượt); "
-              f"median xung theo version {t.clock_median.min():.0f}–{t.clock_median.max():.0f} MHz, min {t.clock_min.min():.0f} MHz.")
-    ramp = table[(table.warmups >= WARMUPS_GPU) & (table.runs_ramp > 0)]
-    for r in ramp.itertuples():
-        print(f"CẢNH BÁO: V{r.version} {LABELS[r.resolution]} có {int(r.runs_ramp)} lượt chưa tăng xung dù đã {int(r.warmups)} warm-up.")
-    if ramp.empty:
-        print(f"- Không lượt nào ở loại chưa tăng xung với {WARMUPS_GPU} warm-up.")
-    names = {"version": "V", "resolution": "Mức", "warmups": "Warm-up", "runs": "Lượt", "matched": "Lượt có mẫu",
-             "runs_low": "Lượt xung thấp", "runs_ramp": "(i) chưa tăng xung", "runs_power_cap": "(ii) power cap",
-             "clock_median": "Xung median (MHz)", "clock_min": "Xung min (MHz)", "processes": "Tiến trình",
-             "processes_low": "TT xung thấp", "processes_ramp": "TT (i)", "processes_power_cap": "TT (ii)"}
-    display(table.assign(resolution=table.resolution.map(LABELS)).rename(columns=names).set_index(["Mức", "V"]))
-
-def gallery():
-    from notebook_support import show_images
-    inputs = pd.read_csv(OUT / "inputs.csv")
-    for row in inputs[inputs.resolution == "medium"].itertuples():
-        paths = [("Ảnh A", ROOT / row.a), ("Ảnh B", ROOT / row.b)]
-        for version in (0, max(VERSIONS)):
-            image = OUT / row.pair_id / row.resolution / f"v{version}/panorama.png"
-            if image.exists():
-                paths.append((f"V{version}", image))
-        show_images(f"{row.pair_id} — {row.pair_type}", paths)
-    folder = OUT / "failure_control"
-    folder.mkdir(exist_ok=True)
-    left, right = folder / "a.ppm", folder / "b.ppm"
-    Image.new("RGB", (320, 180), (72, 72, 72)).save(left)
-    Image.new("RGB", (320, 180), (128, 128, 128)).save(right)
-    reasons = []
-    for v in VERSIONS:
-        try:
-            runner.pair(left, right, folder / f"v{v}", v, runs=1)
-        except RuntimeError as error:
-            reason = str(error).strip()
-            if not any(message in reason for message in ("Need at least four", "fewer than four inliers")):
-                raise
-            reasons.append({"Version": v, "Thông báo": reason})
-        else:
-            raise AssertionError("Ảnh phẳng không được tạo panorama")
-    print(SUMMARY)
-    print(f"- Đối chứng hai ảnh một màu: {len(reasons)}/{len(VERSIONS)} bản dừng trước warping.")
-    show_images("Đối chứng — hai ảnh một màu", [("Ảnh A", left), ("Ảnh B", right)])
-    display(pd.DataFrame(reasons))
-
-
 def image_statistics(path):
     """Độ sáng trung bình ảnh xám và % pixel có |∇| > GRADIENT_THRESHOLD (sai phân trung tâm, thang 0–255)."""
     with Image.open(path) as image:
@@ -1728,11 +1567,6 @@ def finish():
     (OUT / "readiness.json").write_text(json.dumps(readiness, ensure_ascii=False, indent=2), encoding="utf-8")
     for s in environment["sessions"]:
         print(f"Phiên {s['session']} ({s['utc']}): {s['source_ref']} @ {s['source_commit']}, {s['gpu']}")
-    if GPU_SAMPLER is not None:
-        GPU_SAMPLER.stop()
-    if BACKUP["folder"] is not None:
-        BACKUP["copies"] += sync(OUT, BACKUP["folder"])
-        print(f"Backup Drive: {BACKUP['copies']} lần chép file" + (f"; lỗi gần nhất: {BACKUP['error']}" if BACKUP["error"] else "") + ".")
     print("Đã kiểm tra source, input hashes, đủ cấu hình thành công/thất bại, correctness và trace Nsight.")
     for blocker in blockers:
         print("Chưa đạt:", blocker)
@@ -1740,7 +1574,7 @@ def finish():
 
 def export():
     """Lưu notebook có outputs, xuất HTML/PDF, đóng gói ZIP, in đường dẫn và kích thước; trên Colab tải các file về máy."""
-    if any(c.get("execution_count") is None for c in report["cells"] if c["cell_type"] == "code" and c.get("id") != "drive"):
+    if any(c.get("execution_count") is None for c in report["cells"] if c["cell_type"] == "code"):
         raise AssertionError("Chưa chạy đủ cell")
     report["metadata"]["lan_chay_final"] = json.loads((OUT / "environment.json").read_text(encoding="utf-8"))
     notebook = ROOT / "Group09_Final.ipynb"
@@ -1785,7 +1619,7 @@ def include_in_bundle(path):
     if not path.is_file() or path.suffix in (".ppm", ".pyc"):
         return False
     # Gallery is embedded in ipynb/PDF; full-resolution images stay in output/final/.
-    # 1080p panoramas of the last version are kept for the slides (make_figures.py).
+    # 1080p panoramas of the last version are kept for the slide figures.
     medium_last = path.name == "panorama.png" and path.parent.name == f"v{max(VERSIONS)}" and path.parent.parent.name == "medium"
     return path.suffix != ".png" or path.name in ("comparison.png", "breakdown.png") or medium_last
 

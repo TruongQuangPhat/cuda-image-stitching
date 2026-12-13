@@ -151,7 +151,6 @@ Mọi tham số thuật toán nằm trong `src/params.h` và dùng chung cho V0�
 ```text
 Group09_Final.ipynb                 # Báo cáo Final (sinh bằng src/make_final_notebook.py)
 Group09_Midterm.ipynb               # Báo cáo Midterm
-slides/                             # Slide Beamer
 examples/campus.png                 # Ảnh thử của Midterm
 src/
 ├── params.h                        # Final: tham số thuật toán dùng chung V0–V7
@@ -177,7 +176,7 @@ Build Final chỉ biên dịch `main.cu`, `cuda_stitching.cu`, `pipeline.cpp`, `
 
 ## Slide
 
-`slides/` chứa nguồn slide Beamer: `python slides/make_figures.py` sinh `slides/figures/` từ `output/final/`, rồi `cd slides && latexmk -xelatex main.tex`. PDF notebook và PDF slide của lần chạy cuối nằm ở [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final).
+Slide thuyết trình nộp riêng (Release). PDF notebook và PDF slide của lần chạy cuối nằm ở [Release `final`](https://github.com/TruongQuangPhat/cuda-image-stitching/releases/tag/final).
 
 ## Tham khảo và khai báo AI
 

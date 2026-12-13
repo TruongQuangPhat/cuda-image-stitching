@@ -1,7 +1,0 @@
-resolution,warmups,processes,processes_low,runs_low,share_low,clock_top_mhz
-large,1,120,119,1151,0.991667,1590
-large,120,120,120,1080,1,1590
-medium,1,120,60,498,0.5,1590
-medium,120,120,0,0,0,1590
-small,1,120,34,304,0.283333,1590
-small,120,120,0,0,0,1590
