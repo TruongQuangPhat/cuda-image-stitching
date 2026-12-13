@@ -236,26 +236,8 @@ Chi tiết theo trace (10 lượt đo):
    - [ĐO] Số chính vẫn là số đo thô: ở 720p, mean P5 giảm 5.00 → 4.34 ms (−13.3%).
    - [SUY LUẬN] Nhận xét phụ: nếu quy về tốc độ qua P4 (giả định P5 co giãn theo P4), median P5/P4 giảm 3.674 → 2.735 (−25.6%). Nếu giả định đúng, số thô đang đánh giá thấp mức lợi của V7 ở P5 tại 720p. Con số −25.6% không nên thay số đo thô.
 
-**Thí nghiệm `src/offset_experiment.py` (đã chuẩn bị nhưng chưa chạy):**
-- Dùng `final_support.runner.pair`, tức cùng CLI và cùng Timer với notebook.
-- Mỗi vòng chạy 3 cặp 720p × {V6, V7}. Mỗi bản là một tiến trình gồm 1 warm-up và `--runs` lượt (mặc định 3). Thứ tự trong vòng đảo kiểu ABBA (V6,V7 rồi V7,V6), để bản nào cũng không luôn chạy sau bản kia.
-- Trong lúc đo, script ghi `nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw,utilization.gpu` mỗi 100 ms, kèm lý do hạ xung (`clocks_event_reasons.active`, hoặc tên cũ `clocks_throttle_reasons.active`). Tải CPU lấy từ `/proc/stat` và `/proc/loadavg`, cũng mỗi 100 ms.
-- Script báo cáo: hiệu V7 − V6 theo từng cặp vòng liền kề (median, IQR) cho P2, P3, P4, P5 và E2E; Spearman giữa P2 hoặc P4 với xung SM và với tải CPU; và P2/P4, P3/P4 của từng bản.
+**Thí nghiệm bổ sung:** thiết kế và chỗ điền số ở Mục 5. Các cell chạy trên Colab ở `docs/analysis/colab_offset_experiment.md`.
 
-Lệnh trên Colab, chạy trong thư mục repo sau khi notebook đã chuẩn bị dataset:
-
-```bash
-git fetch && git checkout analysis/p2-p4-offset
-python3 src/offset_experiment.py --build --rounds 20          # build lại vì src/ có thêm file (runner kiểm hash của src/)
-python3 src/offset_experiment.py --rounds 20 --taskset 0      # biến thể ghim CPU
-python3 src/offset_experiment.py --rounds 20 --lock-sm-clock 1590   # biến thể khóa xung SM (cần root; VM có thể từ chối, khi đó script dừng)
-```
-
-- **Thời gian ước tính** [SUY LUẬN, chưa đo]: 20 vòng × 3 cặp × 2 bản = 120 tiến trình. Mỗi tiến trình mất khoảng 2–4 s (khởi tạo CUDA, đọc PPM, ghi PNG panorama, băm hash nguồn), nên mỗi biến thể mất **~5–8 phút**, cộng ~1–2 phút cho `--build`.
-- Kết quả ghi vào `output/offset_experiment/<variant>/` (`runs.csv`, `gpu_samples.csv`, `cpu_samples.csv`, `summary.json`).
-- `--dry-run` chạy dữ liệu giả để tự kiểm phần phân tích. Lệnh này đã chạy và đạt trên máy không có GPU.
-- **Kết quả nào sẽ xác nhận H3:** Spearman(P2, clocks.sm) âm mạnh; hiệu V7 − V6 theo cặp vòng có median gần 0; và khi khóa xung SM thì các mức tốc độ rời rạc biến mất.
-- **Thêm warm-up có giúp không:** nên thử thêm biến thể chạy vài trăm ms warm-up (ví dụ `--runs 30` rồi chỉ lấy 10 lượt cuối), để xem các mức chậm ở đầu tiến trình có biến mất không. CLI hiện chỉ cho 1 warm-up; muốn đổi số warm-up thì phải sửa code, nên mình chưa làm.
 - **cudaDeviceScheduleBlockingSync:** mình không tìm thấy biến môi trường nào của CUDA runtime đặt được cờ này. Muốn có nó phải sửa code, gọi `cudaSetDeviceFlags(cudaDeviceScheduleBlockingSync)` trước lời gọi CUDA đầu tiên, ví dụ ở đầu `cudaEnvironment()` trong src/cuda_stitching.cu. Theo yêu cầu, mình **chưa sửa**.
   - [SUY LUẬN] Thí nghiệm này chỉ cần nếu muốn kiểm phần ~1 ms rảnh của P2; với độ lệch giữa hai khối thì không cần, vì phần rảnh đó không tạo ra độ lệch.
 
@@ -270,3 +252,70 @@ python3 src/offset_experiment.py --rounds 20 --lock-sm-clock 1590   # biến th�
 **Một dòng cho slide 13:**
 
 > P2–P4 của V7 tăng +22% ở 720p vì GPU chạy chậm hơn trong khối đo đó: P4, stage gần như thuần GPU và cùng code ở hai bản, cũng tăng +24%.
+
+---
+
+## 5. Thí nghiệm bước 5 (chưa chạy, số để trống)
+
+Ô `⟨…⟩` là chỗ điền số sau khi chạy trên Colab. **Chưa có số nào ở mục này là số đo.**
+
+### 5.1 Thay đổi code để chạy thí nghiệm
+
+- CLI có thêm `--warmups N` (src/pipeline.cpp). Mặc định là 1, đúng như trước. Lượt warm-up đầu tiên vẫn được ghi là `cold_e2e_ms`. Các warm-up thêm không được đo, và metrics ghi `"warmups": N`.
+- `final_support.Runner.pair(..., warmups=1)` chỉ truyền `--warmups` khi N ≠ 1. Vì vậy lệnh đã chạy cho số nộp giữ nguyên.
+- [ĐO] Mặc định không đổi output. Mình build CPU (g++, cùng cờ với `Runner.build(gpu=False)`) cho cả `main` (worktree) và nhánh này, rồi chạy `--version 0 --runs 2 --threshold 3.6 --trace` trên một cặp ảnh cắt từ `output/final/school_standard/medium/v7/panorama.png` (960×540, lệch 400 px):
+  - Với `main`, nhánh mặc định và nhánh `--warmups 1`: panorama (SHA-256 `5a9cd52d38689004…`) và `trace.json` (`d10e52a6feee45f9…`) trùng nhau. Mọi trường của metrics.json ngoài `timings`, `e2e_mean_ms`, `e2e_min_ms` và `cold_e2e_ms` cũng trùng, cùng thứ tự khóa.
+  - Với `--warmups 3`, chỉ trường `warmups` khác.
+- [ĐO] `python3 src/check_final.py --cpu-only` đạt, kể cả ca mới `--warmups 0`, ca này bị từ chối với "--warmups must be at least 1".
+- [ĐO] `runner.pair(..., warmups=3)` trả về `warmups = 3` với 2 lượt đo, còn mặc định trả về `warmups = 1`.
+
+### 5.2 Thiết kế
+
+- **Phạm vi:** 20 vòng × 3 cặp 720p × warm-up {1, 20} × {V6, V7} = **240 tiến trình**. Mỗi tiến trình gồm N warm-up và 10 lượt đo, như notebook.
+- **Thứ tự:** trong mỗi vòng, hai mức warm-up chạy xen kẽ theo từng cặp, để cùng chịu điều kiện máy như nhau. Thứ tự V6/V7 đảo kiểu ABBA giữa các vòng.
+- **Ghi log:** nvidia-smi ghi `clocks.sm, clocks.mem, temperature.gpu, power.draw, pstate, utilization.gpu` và lý do hạ xung (`clocks_event_reasons.active`, hoặc tên cũ `clocks_throttle_reasons.active`) mỗi 100 ms. Tải CPU lấy từ `/proc/stat` và `/proc/loadavg`, cũng mỗi 100 ms.
+- **Ghép xung với từng lượt:** thời điểm của lượt k được ước lượng bằng mtime(metrics.json) trừ tổng E2E của các lượt sau nó. Mỗi lượt được ghép với mẫu nvidia-smi gần nhất trong phạm vi ±100 ms; cột `sample_gap_ms` ghi khoảng cách giữa hai mốc.
+  - [SUY LUẬN] Ở 720p một lượt dài ~15–17 ms (median E2E ở Bước 2), nên một mẫu 100 ms phủ khoảng 5–6 lượt. Bảng (a) và (b) vì thế chỉ có độ phân giải cỡ vài lượt.
+- **Độ dài warm-up:** [SUY LUẬN] 20 warm-up ở 720p mất khoảng 0.3–0.4 s (20 × 15–17 ms). Trong Nsight, pha chậm kéo dài đến lượt đo 7, tức khoảng 8 lần chạy kể cả warm-up. Nếu 20 warm-up chưa đủ, chạy thêm `--warmups 1 120` (~2 s).
+- **Kết quả:** `output/offset_experiment/default_w1-20/` gồm `runs.csv`, `gpu_samples.csv`, `cpu_samples.csv`, `corr_clock_p4.csv`, `run_order.csv`, `paired_diff.csv` và `summary.json`.
+
+### 5.3 Kết quả (chờ số)
+
+Điều kiện chạy: GPU ⟨…⟩, driver ⟨…⟩, commit ⟨…⟩, thời gian đo ⟨…⟩ phút. Pstate gặp trong log: ⟨…⟩. Lý do hạ xung gặp trong log: ⟨…⟩.
+
+**(a) Tương quan xung SM với P4 theo từng lượt** (`corr_clock_p4.csv`; Spearman tính trên hạng trong từng (cặp, bản)):
+
+| warm-up | số lượt | Spearman(clocks.sm, P4) | Spearman(clocks.sm, P2) | Spearman(tải CPU, P2) | clocks.sm min–max (MHz) | median sample_gap_ms |
+|---|---|---|---|---|---|---|
+| 1 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+| 20 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+
+**(b) Theo thứ tự lượt trong tiến trình** (`run_order.csv`; median qua 60 tiến trình mỗi ô):
+
+| warm-up | bản | lượt 1 | lượt 2 | lượt 3 | lượt 5 | lượt 7 | lượt 10 | bước nhanh lên / chậm đi |
+|---|---|---|---|---|---|---|---|---|
+| 1 | V6 | P4 ⟨…⟩ ms · SM ⟨…⟩ MHz | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ / ⟨…⟩ |
+| 1 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
+| 20 | V6 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ / ⟨…⟩ |
+| 20 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
+
+**(c) Hiệu V7 − V6 theo cặp vòng** (`paired_diff.csv`, hàng ALL; median của từng tiến trình, ghép theo (warm-up, cặp, vòng); n = 60 mỗi ô):
+
+| warm-up | P2 median (IQR) | P3 | P4 | P5 | E2E |
+|---|---|---|---|---|---|
+| 1 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+| 20 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+
+Theo từng cặp: xem các hàng `pair_id` trong `paired_diff.csv`.
+
+### 5.4 Cách đọc (tiêu chí định trước, chưa áp dụng)
+
+- **H3 (xung SM) được xác nhận** nếu (a) cho Spearman(clocks.sm, P4) âm rõ ở warm-up 1, và (b) cho thấy lượt có P4 cao trùng với lượt có xung SM thấp. Kết luận lúc đó: ⟨…⟩.
+- **Warm-up dài loại được pha chậm** nếu ở warm-up 20, P4 theo thứ tự lượt gần như phẳng và số bước nhanh lên gần 0. Kết luận: ⟨…⟩.
+- **Độ lệch V6/V7 ở Mục 2 là do khối đo, không do code,** nếu hiệu P2, P3, P4 ở (c) có median gần 0 và IQR bao quanh 0 ở cả hai mức warm-up, trong khi P5 vẫn khác. Kết luận: ⟨…⟩.
+- Nếu không tiêu chí nào thỏa: ⟨…⟩.
+
+### 5.5 Hạn chế đã biết
+
+- Thời điểm từng lượt là ước lượng (xem 5.2). Phép ghép nvidia-smi với từng lượt không chính xác hơn khoảng một chu kỳ lấy mẫu.
+- Colab chạy trên máy ảo, nên các điều kiện máy ngoài GPU (CPU dùng chung, nhiệt) không kiểm soát được. Chỉ biến thể `--lock-sm-clock` mới kiểm được quan hệ nhân quả, và VM có thể từ chối lệnh khóa xung.

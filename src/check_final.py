@@ -69,7 +69,7 @@ for version in versions:
         raise AssertionError("Ảnh phẳng phải thất bại và không tạo panorama")
 # Each case breaks exactly one thing: an argument, the output extension or a missing input file.
 for output, args in (("unused.ppm", []), ("unused.ppm", ["--version", "8"]), ("unused.ppm", ["--version", "0.5"]),
-                     ("unused.ppm", ["--version", "0", "--runs", "0"]), ("unused.ppm", ["--version", "0", "--threshold", "nan"]),
+                     ("unused.ppm", ["--version", "0", "--runs", "0"]), ("unused.ppm", ["--version", "0", "--warmups", "0"]), ("unused.ppm", ["--version", "0", "--threshold", "nan"]),
                      ("unused.ppm", ["--version", "0", "--unknown", "1"]), ("unused.ppm", ["--version", "0", "--runs"]),
                      ("unused.bmp", ["--version", "0"]), ("unused.ppm", ["--version", "0"])):
     try:

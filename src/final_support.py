@@ -163,7 +163,7 @@ class Runner:
         (self.root / "build/final_build_hashes.json").write_text(json.dumps(build, indent=2), encoding="utf-8")
         return command
 
-    def pair(self, a, b, folder, version, runs=RUNS, threshold=3.0, trace=False):
+    def pair(self, a, b, folder, version, runs=RUNS, threshold=3.0, trace=False, warmups=1):
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         relative = lambda p: Path(p).resolve().relative_to(self.root).as_posix()
@@ -174,6 +174,8 @@ class Runner:
                 "--version", version, "--runs", runs, "--metrics", relative(metrics), "--threshold", threshold]
         if trace:
             args += ["--trace", relative(folder / "trace.json")]
+        if warmups != 1:  # mặc định giữ nguyên lệnh đã chạy cho số liệu nộp
+            args += ["--warmups", warmups]
         build = json.loads((self.root / "build/final_build_hashes.json").read_text(encoding="utf-8"))
         def current_hashes():
             return {"source_sha256": sources(self.root), "binary_sha256": digest(self.root / "build/stitch")}
@@ -186,7 +188,7 @@ class Runner:
         result = json.loads(metrics.read_text(encoding="utf-8"))
         expected_columns = [*STAGES, "kernel_ms", "h2d_ms", "d2h_ms", "e2e_ms", "device_alloc_ms", "host_output_ms"]
         if (not result.get("success") or result.get("version") != version or result.get("runs") != runs
-                or result.get("warmups") != 1 or len(result.get("timings", [])) != runs
+                or result.get("warmups") != warmups or len(result.get("timings", [])) != runs
                 or result.get("timing_columns") != expected_columns
                 or not np.isclose(result.get("threshold_px", np.nan), threshold, rtol=0, atol=1e-12)):
             raise ValueError("Metrics không khớp version/runs/threshold hoặc timing schema của lệnh đã chạy")
