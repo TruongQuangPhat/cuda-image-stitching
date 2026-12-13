@@ -1,4 +1,0 @@
-warmups,n_runs,spearman_clock_p4,spearman_clock_p2,spearman_cpu_p2,clock_min,clock_max,sample_gap_ms_median
-1,1200,-0.538757,-0.491622,0.427615,990,1590,32.8523
-20,1200,-0.148112,-0.137921,0.36222,1290,1590,29.9753
-120,1200,,,0.374708,1590,1590,31.1434

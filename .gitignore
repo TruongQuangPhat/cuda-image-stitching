@@ -19,13 +19,11 @@ dataset/
 Group09_Final.pdf
 Group09_Final.html
 Group09_Slides.pdf
-slides/main.pdf
-# Hình slide: chỉ commit PDF vector do slides/make_figures.py sinh ra
-slides/figures/*
-!slides/figures/*.pdf
-# PDF build của theme demo và PNG kiểm tra trang slide
-slides/theme_demo.pdf
-slides/check/
+
+# Tài liệu nội bộ, không thuộc mã nguồn; lịch sử xem ở tag results-interim
+docs/
+slides/
+video/
 
 # File tạm LaTeX
 *.aux
