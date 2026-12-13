@@ -1,0 +1,4 @@
+warmups,n_runs,n_processes,spearman_clock_p4_within,spearman_clock_p4_pooled,pearson_clock_p4_pooled,spearman_clock_p2_within,spearman_cpu_p2_within,clock_min,clock_max,runs_low_clock,processes_low_clock,runs_high_p4,runs_high_p4_low_clock,sample_gap_ms_median,sample_gap_ms_max,gpu_samples_per_process_median
+1,1200,120,-0.538757,-0.530962,-0.781711,-0.491622,0.427615,990,1590,153,17,139,130,32.8523,80.1313,2
+20,1200,120,-0.148112,-0.0868895,-0.429477,-0.137921,0.36222,1290,1590,11,3,8,5,29.9753,83.7367,2
+120,1200,120,,,,,0.374708,1590,1590,0,0,0,0,31.1434,98.4325,2

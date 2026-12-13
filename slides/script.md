@@ -73,13 +73,13 @@ V5 nhắm vào cấp phát và output. Ở lần gọi đầu, V5 cấp phát v�
 
 **Người nói:** Phát · **Thời lượng:** 0:45
 
-Sau V6, kernel chọn model trên một thread chiếm 19.5% thời gian kernel ở 720p. V7 chia P5 cho warp và block. Mỗi warp chấm điểm một hypothesis trên mọi match. Một block 256 thread chọn model tốt nhất bằng reduction, gom inlier và cộng ma trận refine song song; một thread giải hệ 9×9. P5 nhanh ×1.2 đến ×1.4. E2E 720p bằng ×0.9 so với V6, nhưng phần chậm hơn nằm ở P2 đến P4, các stage V7 không sửa; đó là độ lệch giữa hai lần đo, slide sau phân tích kỹ.
+Sau V6, kernel chọn model trên một thread chiếm 19.5% thời gian kernel ở 720p. V7 chia P5 cho warp và block. Mỗi warp chấm điểm một hypothesis trên mọi match. Một block 256 thread chọn model tốt nhất bằng reduction, gom inlier và cộng ma trận refine song song; một thread giải hệ 9×9. P5 nhanh ×1.2 đến ×1.4. Khi đo xen kẽ V6 và V7 trong cùng một phiên bổ sung, E2E của V7 nhanh hơn V6 từ 0.90 đến 0.97 ms ở cả ba mức; slide sau nói rõ.
 
 ## Slide 13 — Tổng hợp hiệu năng
 
 **Người nói:** Phúc · **Thời lượng:** 0:40
 
-Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản nhanh nhất ở mỗi mức. Ở 1080p, V7 đạt 15.46 ms, tức ×145.4. Ở 4K, V7 đạt 40.35 ms, tức ×214.2 so với V0. Ở 720p, bảng ghi V6 xấp xỉ V7: V6 đạt 15.11 ms và V7 đạt 16.19 ms. Mỗi bản chạy 10 lượt liền nhau trong một lần đo riêng nên chịu chung trạng thái của máy đo; trung bình khử nhiễu giữa các lượt nhưng giữ độ lệch của cả lần đo. P2 đến P4 của V6 và V7 dùng chung code và cho cùng keypoint, cùng match, vậy mà tổng thời gian lệch 1.694 ms, lớn hơn mức P5 của V7 giảm, từ 5.00 xuống 4.34 ms. Nsight trên cùng một cặp ảnh cho thấy chính các kernel này lệch tới 23.5% giữa hai lần đo, theo cả hai chiều: chậm hơn khoảng 4% ở 720p và nhanh hơn 18 đến 23.5% ở 4K. Vì vậy chênh lệch ở 720p đến từ lần đo, không từ V7.
+Biểu đồ bên trái cho speedup E2E tích luỹ so với V0; bảng bên phải ghi bản nhanh nhất ở mỗi mức. Ở 1080p, V7 đạt 15.46 ms, tức ×145.4. Ở 4K, V7 đạt 40.35 ms, tức ×214.2 so với V0. Bảng này là số đã nộp, đo theo block tuần tự với 1 warm-up: mỗi bản chạy 10 lượt liền nhau trong một lần đo riêng. Ở 720p, bảng ghi V6 15.11 ms và V7 16.19 ms, nhưng phần chênh nằm ở P2 đến P4, các stage hai bản dùng chung code và cho cùng output; đó là độ lệch giữa hai lần đo. Để biết bản nào nhanh hơn, nhóm đo thêm một phiên, chạy V6 và V7 xen kẽ trong cùng phiên với 120 warm-up. Kết quả: V7 nhanh hơn V6 ở cả ba mức, E2E giảm 0.95 ms ở 720p, 0.90 ms ở 1080p và 0.97 ms ở 4K, khoảng tin cậy 95% đều nằm dưới 0. P2 đến P4 của hai bản bằng nhau; phần chênh đến từ P5.
 
 ## Slide 14 — Pipeline trên một cặp ảnh
 

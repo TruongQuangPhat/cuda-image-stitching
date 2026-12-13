@@ -1,0 +1,7 @@
+resolution,warmups,runs,runs_low,runs_ramp,runs_power_cap,clock_median,clock_min,processes,processes_ramp,processes_power_cap,power_cap_share_v6,power_cap_share_v7,clock_median_v6,clock_median_v7,dclock_v7_v6_median,dclock_q25,dclock_q75,clock_top_mhz
+large,1,1200,1151,617,534,1500,915,120,101,85,0.498333,0.391667,1515,1470,0,-135,180,1590
+large,120,1200,1080,26,1054,1560,1425,120,12,120,0.91,0.858333,1560,1560,0,-7.5,15,1590
+medium,1,1200,498,498,0,1590,885,120,60,0,0,0,1590,1590,0,-15,165,1590
+medium,120,1200,0,0,0,1590,1590,120,0,0,0,0,1590,1590,0,0,0,1590
+small,1,1200,304,304,0,1590,840,120,34,0,0,0,1590,1590,0,0,0,1590
+small,120,1200,0,0,0,1590,1590,120,0,0,0,0,1590,1590,0,0,0,1590

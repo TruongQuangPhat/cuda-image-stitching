@@ -175,12 +175,13 @@ PipelineResult sequential(const warping::RgbImage& a, const warping::RgbImage& b
 
 int runFinal(int argc, char** argv) {
     const char* usage =
-        "Usage: stitch <left_image> <right_image> <output_image> --version <0..7> [--runs N]\n"
+        "Usage: stitch <left_image> <right_image> <output_image> --version <0..7> [--runs N] [--warmups N]\n"
         "             [--metrics result.json] [--threshold PX] [--trace trace.json]\n"
         "  left_image, right_image  RGB images: PPM (P6), PNG or JPEG; B (right) is warped into A's frame\n"
         "  output_image             panorama; format follows the extension: .ppm, .png, .jpg/.jpeg\n"
         "  --version                0 = sequential CPU, 1..7 = CUDA versions\n"
-        "  --runs                   timed runs after one warm-up (default 5)\n"
+        "  --runs                   timed runs after the warm-ups (default 5)\n"
+        "  --warmups                untimed warm-up runs first, same process (default 1; the first is cold_e2e_ms)\n"
         "  --metrics                timing/metrics JSON (default <output_image>.json)\n"
         "  --threshold              RANSAC inlier threshold in pixels (default 3)\n"
         "  --trace                  diagnostic JSON of keypoints/descriptors/matches (not timed)\n";
@@ -190,18 +191,19 @@ int runFinal(int argc, char** argv) {
     PipelineConfig config;
     std::string metrics = std::string(argv[3])+".json", trace_path;
     std::string environment = "{\"gpu\":\"CPU-only build\"}";
-    int input_width = 0, input_height = 0;
+    int input_width = 0, input_height = 0, warmups = 1;
     try {
         bool has_version = false;
         for (int i = 4; i < argc; i += 2) {
             const std::string flag = argv[i];
             if (i+1 >= argc) throw std::runtime_error("Missing value for "+flag);
             const std::string value = argv[i+1];
-            if (flag == "--version" || flag == "--runs") {
+            if (flag == "--version" || flag == "--runs" || flag == "--warmups") {
                 const double n = number(value);
                 if (floor(n) != n || n < 0 || n > 100000) throw std::runtime_error("Expected a non-negative integer for "+flag+", got '"+value+"'");
                 if (flag == "--version") { config.version = static_cast<int>(n); has_version = true; }
-                else config.runs = static_cast<int>(n);
+                else if (flag == "--runs") config.runs = static_cast<int>(n);
+                else warmups = static_cast<int>(n);
             } else if (flag == "--metrics") metrics = value;
             else if (flag == "--threshold") config.threshold = number(value);
             else if (flag == "--trace") trace_path = value;
@@ -210,6 +212,7 @@ int runFinal(int argc, char** argv) {
         if (!has_version) throw std::runtime_error("Missing --version <0..7>");
         if (config.version > 7) throw std::runtime_error("--version must be 0..7");
         if (config.runs < 1) throw std::runtime_error("--runs must be at least 1");
+        if (warmups < 1) throw std::runtime_error("--warmups must be at least 1");
         if (config.threshold <= 0) throw std::runtime_error("--threshold must be positive");
         io::checkOutputPath(argv[3]);
         const auto a = io::readImage(argv[1]), b = io::readImage(argv[2]);
@@ -228,6 +231,7 @@ int runFinal(int argc, char** argv) {
         // Context initialization and one complete warm-up, same process. Its E2E is reported as cold_e2e_ms;
         // for V5+ this is the call that allocates the persistent workspace.
         const PipelineResult cold = execute();
+        for (int w = 1; w < warmups; ++w) execute(); // extra warm-ups (--warmups > 1), untimed
         int timed_allocations = 0;
         std::vector<std::array<double,12>> rows;
         PipelineResult result;
@@ -247,7 +251,7 @@ int runFinal(int argc, char** argv) {
         std::ofstream out(metrics);
         if (!out) throw std::runtime_error("Cannot write metrics "+metrics);
         out << std::setprecision(17) << "{\"success\":true,\"version\":" << config.version << ",\"runs\":" << config.runs
-            << ",\"warmups\":1,\"threshold_px\":" << config.threshold << ",\"environment\":" << environment
+            << ",\"warmups\":" << warmups << ",\"threshold_px\":" << config.threshold << ",\"environment\":" << environment
             << ",\"keypoints_a\":" << result.keypoints_a << ",\"keypoints_b\":" << result.keypoints_b
             << ",\"matches\":" << result.matches << ",\"inliers\":" << result.inliers
             << ",\"ransac_iteration\":" << result.ransac_iteration
