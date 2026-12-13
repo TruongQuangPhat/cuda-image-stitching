@@ -33,6 +33,7 @@ Bảng nằm ở `docs/analysis/tables/`, hình ở `docs/analysis/fig_*.png`. T
    - [SUY LUẬN] Tốc độ GPU tăng dần qua nhiều lượt đo đầu, không chỉ qua một lượt warm-up. Hiện tượng này hợp với việc GPU tăng xung dần sau khi nghỉ. Mọi kernel đổi cùng nhau (r ≥ 0.95 với thời gian bận của P4 ở 68/74 cặp trace–kernel, T:step3_kernel_by_run).
    - [ĐO] Khối V7 ở 720p nằm ở mức chậm hơn: median P4 tăng 1.346 → 1.722 ms.
    - [SUY LUẬN] Cơ chế xung nhịp là chưa đo được, vì trace không có GPU metrics.
+   - **Cập nhật sau thí nghiệm bước 5 (Mục 5, phiên Colab riêng):** [ĐO] P4 tỉ lệ nghịch với xung SM (lệch tối đa 1.5% ở 18 mức xung). Với 1 warm-up, 17/120 tiến trình đo khi xung còn thấp; với 120 warm-up thì không còn tiến trình nào, và P2–P4 của V6 và V7 bằng nhau (|hiệu median| ≤ 0.003 ms). Không có lý do hạ xung do công suất hay nhiệt.
 3. **H2 bị bác bỏ.**
    - [ĐO] Với P2–P4 ở 720p, số lượt nằm ngoài 1.5×IQR là 0 ở cả hai bản. Median tăng +1.504 ms, sát với mức tăng của mean (+1.694 ms).
    - [ĐO] Độ lệch đến từ mức tốc độ của cả khối đo theo từng cặp, chứ không đến từ vài lượt vọt lên (school: Δmedian +2.856, Δmin +1.598 ms).
@@ -228,6 +229,8 @@ Chi tiết theo trace (10 lượt đo):
 
 ## 3. Những gì chưa chứng minh được (cần bước 5)
 
+Đã có số cho ý 1 và một phần ý 2 ở Mục 5.6; phần dưới giữ nguyên như trước khi chạy.
+
 1. **Nguyên nhân làm GPU đổi mức tốc độ** (xung SM, xung bộ nhớ, giới hạn công suất hay nhiệt) **chưa đo được**: trace không có GPU metrics, và session cũng không ghi nvidia-smi.
    - [SUY LUẬN] Xung SM là khả năng lớn nhất, vì kernel một luồng co giãn cùng hệ số với kernel nhiều luồng.
 2. **Vì sao mỗi tiến trình thường giữ một mức suốt 10 lượt rồi đổi ở thời điểm bất kỳ** là chưa rõ. Không có thời điểm chạy trong CSV, nên không đối chiếu được với điều kiện máy.
@@ -245,6 +248,8 @@ Chi tiết theo trace (10 lượt đo):
 
 ## 4. Đề xuất văn bản
 
+Bản trước thí nghiệm bước 5. Bản dùng số của thí nghiệm ở Mục 5.7.
+
 **Thay đoạn giải thích trong Nhận xét V7:**
 
 > Ở 720p, P2–P4 của V7 tăng từ 7.691 lên 9.385 ms (+22.0%) dù V6 và V7 có cùng code và cho cùng output ở ba stage này. P4 là stage mà GPU bận ≥98% cửa sổ đo theo Nsight, và nó cũng tăng 23.9% (1.293 → 1.602 ms); trong khi đó P3 và P4 rảnh không quá 2.7% cửa sổ, nên phần tăng nằm ở thời gian chạy kernel chứ không ở khoảng GPU chờ host. Trong Nsight, sau khi bỏ lượt warm-up, cùng một kernel với cùng input vẫn chạy chậm hơn tới 1.9× (720p) và 2.1× (4K) ở các lượt đo đầu so với các lượt sau. Trong dữ liệu đo, giữa hai lượt liền kề có 25 bước nhanh lên và chỉ 2 bước chậm đi; khối đo V7 ở 720p nằm ở mức chậm hơn (median P4 1.346 → 1.722 ms), còn ở 4K hai khối gần nhau nên P2–P4 chỉ lệch −0.9%. Vì vậy chênh lệch P2–P4 giữa V6 và V7 ở 720p đến từ tốc độ GPU khác nhau giữa hai khối đo, không đến từ code.
@@ -255,9 +260,21 @@ Chi tiết theo trace (10 lượt đo):
 
 ---
 
-## 5. Thí nghiệm bước 5 (chưa chạy, số để trống)
+## 5. Thí nghiệm bước 5
 
-Ô `⟨…⟩` là chỗ điền số sau khi chạy trên Colab. **Chưa có số nào ở mục này là số đo.**
+Một phiên Colab mới, chạy riêng sau khi nộp. **Số ở mục này không thay bất kỳ số nào đã nộp trong notebook Final**; chúng chỉ dùng để kiểm cơ chế.
+
+**Tái tạo mọi số [ĐO] ở mục này:**
+
+```bash
+# offset_results.zip (tải về từ Colab) đặt ở gốc repo; output/final/ của bản nộp dùng làm số tham chiếu (chỉ đọc)
+sha256sum offset_results.zip   # 5e3ed82b2423a9116a911f48688793bcb56f5ca9d7147ad6582bb8e41deff8e5
+python3 src/analyze_step5.py
+```
+
+Script giải nén zip vào thư mục tạm, kiểm SHA-256 của zip trước và sau (ghi ở `step5/validity.json`), rồi ghi bảng và hình vào `docs/analysis/step5/`. Trong mục này, "S:tên" là `docs/analysis/step5/tên.csv`. Các file `S:colab_*` là bảng do `offset_experiment.py` in ra trên Colab, chép nguyên. `S:gpu_samples_filtered` là log nvidia-smi, thêm cột thời gian tương đối và tiến trình đang chạy.
+
+- SHA-256 của `offset_results.zip` (2 072 350 byte): `5e3ed82b2423a9116a911f48688793bcb56f5ca9d7147ad6582bb8e41deff8e5`, không đổi sau khi chạy phân tích.
 
 ### 5.1 Thay đổi code để chạy thí nghiệm
 
@@ -269,57 +286,221 @@ Chi tiết theo trace (10 lượt đo):
 - [ĐO] `python3 src/check_final.py --cpu-only` đạt, kể cả ca mới `--warmups 0`, ca này bị từ chối với "--warmups must be at least 1".
 - [ĐO] `runner.pair(..., warmups=3)` trả về `warmups = 3` với 2 lượt đo, còn mặc định trả về `warmups = 1`.
 
-### 5.2 Thiết kế
+### 5.2 Thiết kế (đặt trước khi chạy)
 
 - **Phạm vi:** 20 vòng × 3 cặp 720p × warm-up {1, 20, 120} × {V6, V7} = **360 tiến trình**. Mỗi tiến trình gồm N warm-up và 10 lượt đo, như notebook.
 - **Thứ tự:** trong mỗi vòng, ba mức warm-up chạy xen kẽ theo từng cặp, để cùng chịu điều kiện máy như nhau. Thứ tự V6/V7 đảo kiểu ABBA giữa các vòng.
 - **Ghi log:** nvidia-smi ghi `clocks.sm, clocks.mem, temperature.gpu, power.draw, pstate, utilization.gpu` và lý do hạ xung (`clocks_event_reasons.active`, hoặc tên cũ `clocks_throttle_reasons.active`) mỗi 100 ms. Tải CPU lấy từ `/proc/stat` và `/proc/loadavg`, cũng mỗi 100 ms.
 - **Ghép xung với từng lượt:** thời điểm của lượt k được ước lượng bằng mtime(metrics.json) trừ tổng E2E của các lượt sau nó. Mỗi lượt được ghép với mẫu nvidia-smi gần nhất trong phạm vi ±100 ms; cột `sample_gap_ms` ghi khoảng cách giữa hai mốc.
-  - [SUY LUẬN] Ở 720p một lượt dài ~15–17 ms (median E2E ở Bước 2), nên một mẫu 100 ms phủ khoảng 5–6 lượt. Bảng (a) và (b) vì thế chỉ có độ phân giải cỡ vài lượt.
+  - [SUY LUẬN] Ở 720p một lượt dài ~15–17 ms (median E2E ở Bước 2), nên một mẫu 100 ms phủ khoảng 5–6 lượt. Bảng (a) và (b) vì thế chỉ có độ phân giải cỡ vài lượt. Số đo thực tế ở 5.4 (a).
 - **Độ dài warm-up:** [SUY LUẬN] Ở 720p, 20 warm-up mất khoảng 0.3–0.4 s và 120 warm-up khoảng 1.8–2.0 s (mỗi lần 15–17 ms). Trong Nsight, pha chậm kéo dài đến lượt đo 7, tức khoảng 8 lần chạy kể cả warm-up. Mức 120 dùng để kiểm trường hợp pha chậm phụ thuộc thời gian chứ không phụ thuộc số lần chạy.
 - **Kết quả:** `output/offset_experiment/default_w1-20-120/` gồm `runs.csv`, `gpu_samples.csv`, `cpu_samples.csv`, `corr_clock_p4.csv`, `run_order.csv`, `paired_diff.csv` và `summary.json`.
 
-### 5.3 Kết quả (chờ số)
+### 5.3 Kiểm tra tính hợp lệ của dữ liệu [ĐO, `step5/validity.json`]
 
-Điều kiện chạy: GPU ⟨…⟩, driver ⟨…⟩, commit ⟨…⟩, thời gian đo ⟨…⟩ phút. Pstate gặp trong log: ⟨…⟩. Lý do hạ xung gặp trong log: ⟨…⟩.
+**Kết luận: dữ liệu hợp lệ, không có vấn đề nghiêm trọng.**
 
-**(a) Tương quan xung SM với P4 theo từng lượt** (`corr_clock_p4.csv`; Spearman tính trên hạng trong từng (cặp, bản)):
+- **GPU:** Tesla T4, driver 580.82.07, CUDA 13.0 (theo `nvidia-smi -q`; metrics ghi runtime và driver API 13000). Commit chạy: `f096eeb`. Thời gian đo: 9.49 phút.
+- **Số tiến trình:** đủ 360/360, mỗi tiến trình 10 lượt đo (3600 dòng trong runs.csv). Không thiếu, không lỗi: mọi metrics.json có `success = true`. Mọi tiến trình dùng cùng một binary (1 hash).
+- **Mức warm-up và thứ tự:** trường `warmups` trong metrics.json khớp tên thư mục ở cả 360 tiến trình. Thứ tự bắt đầu của 360 tiến trình trùng đúng thiết kế: vòng 1..20, rồi cặp school → building → river, rồi warm-up 1 → 20 → 120, với V6/V7 ở vòng lẻ và V7/V6 ở vòng chẵn.
+- **Output đúng:** cả 360 tiến trình có keypoint A/B, số match, inlier, số vòng RANSAC, ma trận H (so từng phần tử), kích thước canvas và SHA-256 của panorama trùng với `output/final/<cặp>/small/v6|v7` của bản nộp. V6 và V7 cho cùng keypoint và match ở cả ba cặp. Hash ảnh nguồn trong inputs.csv của phiên này trùng với bản nộp.
+- **Log nvidia-smi:**
+  - 4 501 mẫu trong 568.2 s, phủ toàn bộ phiên.
+  - Chu kỳ thực tế: median 122 ms (đặt 100 ms), trung bình 126 ms, p95 145 ms, lớn nhất 215 ms. Có 1 khoảng > 200 ms và 0 khoảng > 250 ms.
+  - Có trường lý do hạ xung: `clocks_event_reasons.active`.
+  - Mọi lượt đo đều ghép được với một mẫu trong ±100 ms (0 lượt thiếu). Khoảng cách tới mẫu gần nhất: median 31.2 ms, lớn nhất 98.4 ms.
 
-| warm-up | số lượt | Spearman(clocks.sm, P4) | Spearman(clocks.sm, P2) | Spearman(tải CPU, P2) | clocks.sm min–max (MHz) | median sample_gap_ms |
-|---|---|---|---|---|---|---|
-| 1 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
-| 20 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
-| 120 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+### 5.4 Kết quả
 
-**(b) Theo thứ tự lượt trong tiến trình** (`run_order.csv`; median qua 60 tiến trình mỗi ô):
+Điều kiện: pstate gặp trong log là P0 (4 495 mẫu) và P8 (6 mẫu). Lý do hạ xung: `0x0` (không có lý do nào) ở 4 492 mẫu và `0x1` ở 9 mẫu. Nhiệt độ 51–81 °C, công suất 10.2–67.4 W (giới hạn 70 W). Ngưỡng "xung thấp" dưới đây là dưới 1590 MHz, mức cao nhất gặp trong phiên.
 
-| warm-up | bản | lượt 1 | lượt 2 | lượt 3 | lượt 5 | lượt 7 | lượt 10 | bước nhanh lên / chậm đi |
-|---|---|---|---|---|---|---|---|---|
-| 1 | V6 | P4 ⟨…⟩ ms · SM ⟨…⟩ MHz | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ / ⟨…⟩ |
-| 1 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
-| 20 | V6 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ / ⟨…⟩ |
-| 20 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
-| 120 | V6 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ / ⟨…⟩ |
-| 120 | V7 | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | |
+#### (a) Tương quan xung SM với P4 theo từng lượt [ĐO, S:table_a_corr, S:colab_corr_clock_p4]
 
-**(c) Hiệu V7 − V6 theo cặp vòng** (`paired_diff.csv`, hàng ALL; median của từng tiến trình, ghép theo (warm-up, cặp, vòng); n = 60 mỗi ô):
+| warm-up | n lượt (tiến trình) | Spearman trong (cặp, bản) | Spearman gộp | Pearson gộp | Spearman(SM, P2) | Spearman(tải CPU, P2) | clocks.sm min–max (MHz) | lượt xung < 1590 (tiến trình) | lượt P4 cao: tổng / lúc xung < 1590 | sample_gap_ms median / max |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1200 (120) | −0.539 | −0.531 | −0.782 | −0.492 | +0.428 | 990–1590 | 153 (17) | 139 / 130 | 32.9 / 80.1 |
+| 20 | 1200 (120) | −0.148 | −0.087 | −0.429 | −0.138 | +0.362 | 1290–1590 | 11 (3) | 8 / 5 | 30.0 / 83.7 |
+| 120 | 1200 (120) | không xác định (xung không đổi) | không xác định (xung không đổi) | không xác định (xung không đổi) | không xác định (xung không đổi) | +0.375 | 1590–1590 | 0 (0) | 0 / 0 | 31.1 / 98.4 |
 
-| warm-up | P2 median (IQR) | P3 | P4 | P5 | E2E |
+- "Spearman trong (cặp, bản)" là định nghĩa đặt trước ở 5.2 và trùng với `S:colab_corr_clock_p4`: hạng được tính trong từng (cặp, bản). "Gộp" tính trên cả 1 200 lượt của mức warm-up đó.
+- "P4 cao" là P4 lớn hơn 1.05 × median P4 của cùng (cặp, bản) trong cả phiên. Ngưỡng này **mình đặt sau khi xem số**, chỉ để đếm.
+- Ở warm-up 120 xung không đổi (1590 MHz ở mọi lượt), nên tương quan với xung không xác định.
+- **Độ phân giải thời gian:** một lượt dài ~10.5–10.7 ms (median E2E theo mức warm-up: 10.736 / 10.576 / 10.533 ms). Một chu kỳ nvidia-smi 122 ms vì thế phủ khoảng 11 lượt, và median mỗi tiến trình chỉ được ghép với 2 mẫu khác nhau. Xung gán cho từng lượt thực chất là xung của cả đoạn ~120 ms quanh lượt đó. Vì vậy vài lượt nằm xa đường cong trong hình phân tán, ví dụ P4 0.89 ms ở 1110 MHz.
+
+**P4 theo từng mức xung** [ĐO, S:table_a_clock_levels; mọi mức warm-up gộp]. "P4 tương đối" là P4 chia cho median P4 của cùng (cặp, bản) ở 1590 MHz. Hàng cuối là giá trị nếu P4 tỉ lệ nghịch đúng với xung.
+
+| clocks.sm (MHz) | 990 | 1020 | 1110 | 1185 | 1200 | 1245 | 1260 | 1290 | 1305 | 1320 | 1335 | 1380 | 1395 | 1470 | 1485 | 1515 | 1545 | 1560 | 1590 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| số lượt | 4 | 10 | 10 | 10 | 5 | 14 | 6 | 12 | 14 | 20 | 7 | 5 | 9 | 6 | 10 | 2 | 7 | 13 | 3436 |
+| P4 tương đối (đo) | 1.630 | 1.540 | 1.412 | 1.357 | 1.310 | 1.264 | 1.254 | 1.225 | 1.212 | 1.196 | 1.183 | 1.150 | 1.141 | 1.084 | 1.070 | 1.057 | 1.032 | 1.022 | 1.000 |
+| 1590 / clocks.sm | 1.606 | 1.559 | 1.432 | 1.342 | 1.325 | 1.277 | 1.262 | 1.233 | 1.218 | 1.205 | 1.191 | 1.152 | 1.140 | 1.082 | 1.071 | 1.050 | 1.029 | 1.019 | 1.000 |
+
+- [ĐO] Ở cả 18 mức xung dưới 1590 MHz, P4 tương đối lệch khỏi 1590 / clocks.sm tối đa 1.5% (1.51%, ở 990 MHz). 99.1% trong 3 600 lượt có P4 × clocks.sm nằm trong ±5% của median 1 436 MHz·ms (89.6% với 164 lượt xung thấp).
+
+Hình: `step5/fig_step5_p4_vs_clock.png` (phân tán P4 theo xung, màu theo warm-up, kèm đường P4 = 1436 / clocks.sm).
+
+#### (b) Theo thứ tự lượt trong tiến trình [ĐO, S:table_b_run_order, S:table_b_steps, S:colab_run_order]
+
+Mỗi ô gộp V6 và V7 (120 tiến trình), trừ hai cột E2E (60 tiến trình mỗi cột). Cột "trung bình" được thêm vì median xung là 1590 ở mọi vị trí lượt.
+
+**Warm-up 1**
+
+| lượt | SM median (MHz) | SM trung bình | P4 median (ms) | P4 trung bình | E2E median V6 (ms) | E2E median V7 (ms) | số lượt xung < 1590 (/120) |
+|---|---|---|---|---|---|---|---|
+| 1 | 1590 | 1551.8 | 0.907 | 0.935 | 11.401 | 10.224 | 15 |
+| 2 | 1590 | 1550.1 | 0.909 | 0.935 | 11.317 | 10.130 | 16 |
+| 3 | 1590 | 1550.1 | 0.909 | 0.935 | 11.374 | 10.134 | 16 |
+| 4 | 1590 | 1550.1 | 0.910 | 0.936 | 11.355 | 10.018 | 16 |
+| 5 | 1590 | 1552.8 | 0.909 | 0.951 | 11.306 | 10.032 | 16 |
+| 6 | 1590 | 1554.2 | 0.907 | 0.935 | 11.288 | 9.905 | 16 |
+| 7 | 1590 | 1554.1 | 0.907 | 0.932 | 11.261 | 9.929 | 16 |
+| 8 | 1590 | 1556.6 | 0.908 | 0.932 | 11.210 | 10.046 | 14 |
+| 9 | 1590 | 1558.4 | 0.905 | 0.926 | 11.220 | 10.103 | 14 |
+| 10 | 1590 | 1558.4 | 0.905 | 0.923 | 11.241 | 9.965 | 14 |
+
+**Warm-up 20**
+
+| lượt | SM median (MHz) | SM trung bình | P4 median (ms) | P4 trung bình | E2E median V6 (ms) | E2E median V7 (ms) | số lượt xung < 1590 (/120) |
+|---|---|---|---|---|---|---|---|
+| 1 | 1590 | 1586.2 | 0.905 | 0.907 | 11.181 | 9.924 | 3 |
+| 2 | 1590 | 1587.2 | 0.904 | 0.906 | 11.186 | 9.816 | 2 |
+| 3 | 1590 | 1587.2 | 0.904 | 0.906 | 11.179 | 9.866 | 2 |
+| 4 | 1590 | 1587.5 | 0.903 | 0.905 | 11.208 | 9.899 | 1 |
+| 5 | 1590 | 1587.5 | 0.904 | 0.904 | 11.267 | 9.927 | 1 |
+| 6 | 1590 | 1587.5 | 0.903 | 0.905 | 11.217 | 9.936 | 1 |
+| 7 | 1590 | 1587.5 | 0.903 | 0.904 | 11.216 | 10.031 | 1 |
+| 8 | 1590 | 1590.0 | 0.903 | 0.904 | 11.256 | 10.006 | 0 |
+| 9 | 1590 | 1590.0 | 0.903 | 0.903 | 11.185 | 9.866 | 0 |
+| 10 | 1590 | 1590.0 | 0.903 | 0.904 | 11.168 | 9.841 | 0 |
+
+**Warm-up 120**
+
+| lượt | SM median (MHz) | SM trung bình | P4 median (ms) | P4 trung bình | E2E median V6 (ms) | E2E median V7 (ms) | số lượt xung < 1590 (/120) |
+|---|---|---|---|---|---|---|---|
+| 1 | 1590 | 1590.0 | 0.901 | 0.903 | 11.181 | 9.927 | 0 |
+| 2 | 1590 | 1590.0 | 0.901 | 0.903 | 11.179 | 9.832 | 0 |
+| 3 | 1590 | 1590.0 | 0.902 | 0.903 | 11.202 | 9.879 | 0 |
+| 4 | 1590 | 1590.0 | 0.901 | 0.903 | 11.204 | 9.856 | 0 |
+| 5 | 1590 | 1590.0 | 0.903 | 0.903 | 11.216 | 9.876 | 0 |
+| 6 | 1590 | 1590.0 | 0.902 | 0.903 | 11.154 | 9.830 | 0 |
+| 7 | 1590 | 1590.0 | 0.902 | 0.903 | 11.160 | 9.814 | 0 |
+| 8 | 1590 | 1590.0 | 0.902 | 0.903 | 11.229 | 9.884 | 0 |
+| 9 | 1590 | 1590.0 | 0.902 | 0.903 | 11.180 | 9.796 | 0 |
+| 10 | 1590 | 1590.0 | 0.902 | 0.903 | 11.194 | 9.858 | 0 |
+
+**Hướng thay đổi giữa hai lượt liền kề** (cùng ngưỡng ±2% với T:step2_step_direction; mỗi mức có 120 × 9 = 1 080 bước):
+
+| warm-up | bản | bước nhanh lên | bước chậm đi | bước không đổi | tiến trình kết thúc nhanh hơn lúc bắt đầu: P4 lượt 10 < lượt 1 / nhanh hơn > 2% |
 |---|---|---|---|---|---|
-| 1 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
-| 20 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
-| 120 | ⟨…⟩ (⟨…⟩) | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ | ⟨…⟩ |
+| 1 | 6 | 10 | 9 | 521 | 42/60 / 7/60 |
+| 1 | 7 | 9 | 7 | 524 | 41/60 / 4/60 |
+| 20 | 6 | 4 | 3 | 533 | 32/60 / 2/60 |
+| 20 | 7 | 2 | 2 | 536 | 37/60 / 1/60 |
+| 120 | 6 | 2 | 2 | 536 | 30/60 / 1/60 |
+| 120 | 7 | 10 | 9 | 521 | 27/60 / 0/60 |
+| 1 | ALL | 19 | 16 | 1045 | 83/120 / 11/120 |
+| 20 | ALL | 6 | 5 | 1069 | 69/120 / 3/120 |
+| 120 | ALL | 12 | 11 | 1057 | 57/120 / 1/120 |
 
-Theo từng cặp: xem các hàng `pair_id` trong `paired_diff.csv`.
+- [ĐO] Ở warm-up 1, xung thấp thường kéo dài **cả tiến trình** thay vì chỉ vài lượt đầu. Trong 20 tiến trình (cả ba mức) có ít nhất một lượt xung thấp, 12 tiến trình thấp ở cả 10 lượt, và mỗi tiến trình trong số đó chỉ có 1–2 giá trị xung khác nhau.
+- Hình: `step5/fig_step5_run_order.png` (P4 và xung SM theo thứ tự lượt; median và trung bình).
 
-### 5.4 Cách đọc (tiêu chí định trước, chưa áp dụng)
+#### (c) Hiệu V7 − V6 theo cặp vòng [ĐO, S:table_c_paired_diff, S:table_c_rounds, S:colab_paired_diff]
 
-- **H3 (xung SM) được xác nhận** nếu (a) cho Spearman(clocks.sm, P4) âm rõ ở warm-up 1, và (b) cho thấy lượt có P4 cao trùng với lượt có xung SM thấp. Kết luận lúc đó: ⟨…⟩.
-- **Warm-up dài loại được pha chậm** nếu ở warm-up 20 hoặc 120, P4 theo thứ tự lượt gần như phẳng và số bước nhanh lên gần 0. Kết luận: ⟨…⟩.
-- **Độ lệch V6/V7 ở Mục 2 là do khối đo, không do code,** nếu hiệu P2, P3, P4 ở (c) có median gần 0 và IQR bao quanh 0 ở mọi mức warm-up, trong khi P5 vẫn khác. Kết luận: ⟨…⟩.
-- Nếu không tiêu chí nào thỏa: ⟨…⟩.
+Với mỗi (mức warm-up, cặp ảnh, vòng), V6 và V7 chạy liền nhau. Hiệu được tính trên median 10 lượt của mỗi tiến trình. CI 95% là bootstrap percentile của median, 10 000 mẫu, seed 20261213 (cố định cho từng ô). n = 60 mỗi hàng gộp, n = 20 mỗi hàng theo cặp.
 
-### 5.5 Hạn chế đã biết
+**Gộp ba cặp:**
 
-- Thời điểm từng lượt là ước lượng (xem 5.2). Phép ghép nvidia-smi với từng lượt không chính xác hơn khoảng một chu kỳ lấy mẫu.
-- Colab chạy trên máy ảo, nên các điều kiện máy ngoài GPU (CPU dùng chung, nhiệt) không kiểm soát được. Chỉ biến thể `--lock-sm-clock` mới kiểm được quan hệ nhân quả, và VM có thể từ chối lệnh khóa xung.
+| warm-up | stage | median V7 − V6 (ms) | IQR (Q1…Q3) | CI 95% bootstrap của median | V6 / V7 median (ms) | V7 thấp hơn ở |
+|---|---|---|---|---|---|---|
+| 1 | P2 | −0.003 | 0.112 (−0.083 … +0.030) | [−0.023, +0.015] | 3.419 / 3.394 | 33/60 |
+| 1 | P3 | −0.002 | 0.020 (−0.016 … +0.004) | [−0.006, +0.001] | 1.086 / 1.082 | 35/60 |
+| 1 | P4 | −0.000 | 0.007 (−0.005 … +0.002) | [−0.002, +0.002] | 0.909 / 0.906 | 30/60 |
+| 1 | P5 | −0.942 | 0.559 (−1.472 … −0.913) | [−1.459, −0.933] | 3.324 / 2.387 | 60/60 |
+| 1 | E2E | −1.084 | 0.718 (−1.553 … −0.834) | [−1.425, −0.967] | 11.315 / 9.943 | 56/60 |
+| 20 | P2 | −0.001 | 0.049 (−0.026 … +0.023) | [−0.007, +0.006] | 3.348 / 3.342 | 31/60 |
+| 20 | P3 | −0.001 | 0.009 (−0.005 … +0.003) | [−0.002, +0.001] | 1.077 / 1.078 | 32/60 |
+| 20 | P4 | −0.000 | 0.004 (−0.002 … +0.002) | [−0.001, +0.000] | 0.903 / 0.903 | 35/60 |
+| 20 | P5 | −0.927 | 0.592 (−1.466 … −0.875) | [−0.940, −0.918] | 3.306 / 2.378 | 60/60 |
+| 20 | E2E | −0.936 | 0.565 (−1.432 … −0.867) | [−1.138, −0.901] | 11.209 / 9.796 | 60/60 |
+| 120 | P2 | +0.003 | 0.060 (−0.038 … +0.022) | [−0.017, +0.008] | 3.332 / 3.339 | 28/60 |
+| 120 | P3 | −0.001 | 0.012 (−0.006 … +0.006) | [−0.003, +0.001] | 1.077 / 1.076 | 34/60 |
+| 120 | P4 | −0.001 | 0.005 (−0.003 … +0.002) | [−0.001, +0.001] | 0.902 / 0.902 | 35/60 |
+| 120 | P5 | −0.934 | 0.581 (−1.457 … −0.875) | [−0.944, −0.915] | 3.307 / 2.373 | 60/60 |
+| 120 | E2E | −0.950 | 0.588 (−1.435 … −0.847) | [−1.051, −0.897] | 11.209 / 9.782 | 60/60 |
+
+**Theo từng cặp ảnh:** median [CI 95%]; IQR, đơn vị ms.
+
+| warm-up | cặp | P2 | P3 | P4 | P5 | E2E |
+|---|---|---|---|---|---|---|
+| 1 | building_standard | −0.022 [−0.225, +0.028]; IQR 0.411 | −0.002 [−0.023, +0.005]; IQR 0.065 | −0.002 [−0.015, +0.002]; IQR 0.053 | −0.882 [−0.915, −0.869]; IQR 0.174 | −0.890 [−1.585, −0.795]; IQR 1.354 |
+| 1 | river_standard | +0.005 [−0.023, +0.023]; IQR 0.056 | +0.000 [−0.006, +0.005]; IQR 0.014 | +0.001 [−0.003, +0.003]; IQR 0.007 | −1.469 [−1.476, −1.461]; IQR 0.020 | −1.489 [−1.572, −1.418]; IQR 0.220 |
+| 1 | school_standard | −0.003 [−0.037, +0.025]; IQR 0.091 | −0.005 [−0.010, +0.000]; IQR 0.016 | −0.000 [−0.003, +0.001]; IQR 0.005 | −0.933 [−0.938, −0.928]; IQR 0.013 | −0.955 [−1.020, −0.843]; IQR 0.211 |
+| 20 | building_standard | −0.007 [−0.027, +0.014]; IQR 0.051 | +0.005 [+0.001, +0.010]; IQR 0.011 | +0.001 [−0.001, +0.004]; IQR 0.005 | −0.864 [−0.874, −0.859]; IQR 0.016 | −0.860 [−0.901, −0.832]; IQR 0.094 |
+| 20 | river_standard | +0.002 [−0.005, +0.017]; IQR 0.032 | −0.002 [−0.005, −0.001]; IQR 0.005 | −0.001 [−0.001, −0.000]; IQR 0.001 | −1.472 [−1.479, −1.468]; IQR 0.012 | −1.493 [−1.519, −1.435]; IQR 0.097 |
+| 20 | school_standard | +0.001 [−0.010, +0.016]; IQR 0.038 | −0.002 [−0.006, +0.001]; IQR 0.009 | +0.000 [−0.002, +0.002]; IQR 0.005 | −0.927 [−0.931, −0.924]; IQR 0.009 | −0.909 [−0.937, −0.884]; IQR 0.080 |
+| 120 | building_standard | +0.005 [−0.021, +0.025]; IQR 0.054 | +0.004 [−0.006, +0.011]; IQR 0.018 | +0.001 [−0.002, +0.003]; IQR 0.006 | −0.864 [−0.872, −0.861]; IQR 0.015 | −0.850 [−0.896, −0.800]; IQR 0.111 |
+| 120 | river_standard | −0.026 [−0.041, +0.004]; IQR 0.049 | −0.001 [−0.003, +0.004]; IQR 0.009 | −0.001 [−0.002, +0.001]; IQR 0.003 | −1.470 [−1.474, −1.462]; IQR 0.015 | −1.535 [−1.579, −1.469]; IQR 0.147 |
+| 120 | school_standard | +0.011 [−0.013, +0.021]; IQR 0.045 | −0.003 [−0.005, −0.000]; IQR 0.007 | −0.001 [−0.002, +0.001]; IQR 0.004 | −0.934 [−0.938, −0.927]; IQR 0.016 | −0.916 [−0.959, −0.880]; IQR 0.108 |
+
+Hình: `step5/fig_step5_diff_box.png` (box plot hiệu V7 − V6 cho từng stage ở ba mức warm-up). Chuỗi thời gian xung SM, pstate và nhiệt độ của toàn phiên: `step5/fig_step5_timeline.png`.
+
+### 5.5 Đọc theo tiêu chí đã đặt trước
+
+Tiêu chí được giữ nguyên văn như trong bản viết trước khi chạy (commit `f096eeb`).
+
+1. **"H3 (xung SM) được xác nhận nếu (a) cho Spearman(clocks.sm, P4) âm rõ ở warm-up 1, và (b) cho thấy lượt có P4 cao trùng với lượt có xung SM thấp."**
+   - Vế (a): **thỏa.** [ĐO] Ở warm-up 1, Spearman trong (cặp, bản) = −0.539 (n = 1 200).
+   - Vế (b): **không áp dụng được ở dạng bảng (b) đã thiết kế.** [ĐO] Median xung là 1590 MHz ở cả 10 vị trí lượt, vì chỉ 17/120 tiến trình warm-up 1 có xung thấp, nên bảng median không thể cho thấy sự trùng khớp.
+   - Cách đọc bổ sung, **đặt sau khi xem số:** [ĐO] đếm theo từng lượt, 130/139 lượt P4 cao ở warm-up 1 rơi vào lúc xung dưới 1590 MHz. Ở mọi mức xung, P4 bám theo 1590 / clocks.sm, lệch tối đa 1.5%.
+   - Kết luận: vế (a) thỏa theo đúng tiêu chí. Vế (b) chỉ thỏa theo cách đọc bổ sung. [SUY LUẬN] H3 được ủng hộ, dựa trên −0.539, 130/139 và bảng mức xung: thời gian kernel tỉ lệ nghịch với xung SM.
+2. **"Warm-up dài loại được pha chậm nếu ở warm-up 20 hoặc 120, P4 theo thứ tự lượt gần như phẳng và số bước nhanh lên gần 0."**
+   - **Thỏa.** [ĐO] Median P4 theo lượt nằm trong 0.903–0.905 ms (warm-up 20) và 0.901–0.903 ms (warm-up 120). Số bước nhanh lên là 6/1 080 và 12/1 080, ngang với số bước chậm đi (5 và 11).
+   - Lưu ý: ở phiên này tiêu chí **không phân biệt được** các mức warm-up. [ĐO] Warm-up 1 cũng gần như phẳng: median 0.905–0.910 ms, 19 bước nhanh lên / 16 bước chậm đi. Lý do là xung thấp kéo dài cả tiến trình (xem (b)). Chỉ số phân biệt được các mức là số lượt xung thấp: 153 → 11 → 0, tức 17 → 3 → 0 tiến trình.
+3. **"Độ lệch V6/V7 ở Mục 2 là do khối đo, không do code, nếu hiệu P2, P3, P4 ở (c) có median gần 0 và IQR bao quanh 0 ở mọi mức warm-up, trong khi P5 vẫn khác."**
+   - **Thỏa.** [ĐO] Ở cả ba mức, median hiệu P2 nằm trong −0.003…+0.003 ms, P3 trong −0.002…−0.001 ms, P4 trong −0.001…0.000 ms. IQR bao quanh 0 ở cả 9 ô, và CI 95% cũng bao 0. Hiệu P5 là −0.942 / −0.927 / −0.934 ms, với CI không chứa 0.
+   - Theo từng cặp: vài CI của P3 và P4 không chứa 0 (building warm-up 20, P3 +0.005; river warm-up 20, P3 −0.002 và P4 −0.001; school warm-up 120, P3 −0.003 ms). Các hiệu này đều ≤ 0.005 ms và đổi dấu giữa các cặp. Tiêu chí đặt trên hàng gộp nên không bị ảnh hưởng.
+4. "Nếu không tiêu chí nào thỏa": không áp dụng.
+
+### 5.6 Trả lời bốn câu hỏi
+
+1. **Xung SM có giải thích được việc kernel chậm ở các lượt đầu không?**
+   - [ĐO] Có, nếu xét tốc độ kernel: P4 tỉ lệ nghịch với xung SM, lệch tối đa 1.5% ở 18 mức xung, và 130/139 lượt P4 cao ở warm-up 1 rơi vào lúc xung thấp (Spearman −0.539, Pearson −0.782, n = 1 200).
+   - [ĐO] Nhưng ở phiên này, lượt chậm không dồn vào **các lượt đầu** của tiến trình như trong dữ liệu nộp: 12/20 tiến trình xung thấp chậm ở cả 10 lượt, và median P4 theo vị trí lượt phẳng.
+2. **Warm-up dài hơn có loại được pha chậm không? Từ mức nào?**
+   - [ĐO] Có. Số lượt đo ở xung thấp là 153 (17/120 tiến trình) với warm-up 1, 11 (3/120) với warm-up 20, và 0 (0/120) với warm-up 120. Lượt P4 cao: 139 → 8 → 0.
+   - [ĐO] Ba tiến trình warm-up 20 còn xung thấp là tiến trình đầu phiên (vòng 1, school, V6) và hai tiến trình ở vòng 20. Ở phiên này, **mức 120** là mức đầu tiên loại hết pha chậm.
+3. **Sau khi warm-up đủ, P2–P4 của V6 và V7 còn chênh không? V7 so với V6 ở E2E 720p thế nào?**
+   - [ĐO] Không còn chênh. Ở warm-up 120, hiệu V7 − V6 là P2 +0.003 [−0.017, +0.008], P3 −0.001 [−0.003, +0.001], P4 −0.001 [−0.001, +0.001] ms.
+   - [ĐO] Ở E2E, V7 nhanh hơn V6: hiệu −0.950 ms [−1.051, −0.897], V7 thấp hơn ở 60/60 cặp vòng; median 11.209 → 9.782 ms. Gần như toàn bộ phần chênh đến từ P5 (−0.934 ms).
+   - [ĐO] Kết quả này ngược chiều với số đã nộp: trong `output/final`, mean E2E 720p qua 3 cặp × 10 lượt là V6 15.111 và V7 16.189 ms (`step5/validity.json`, khóa `submitted_e2e_720p_mean_ms`).
+4. **Có lý do hạ xung nào xuất hiện không (power cap, nhiệt, idle)?**
+   - [ĐO] Không có power cap hay nhiệt. Trường lý do hạ xung chỉ có `0x0` (4 492 mẫu) và `0x1` (9 mẫu; theo nvml.h là GPU idle), nhiệt độ tối đa 81 °C, công suất tối đa 67.4 W, dưới giới hạn 70 W.
+   - [ĐO] 200 mẫu xung thấp rơi trong lúc tiến trình đang chạy: 193 mẫu có lý do `0x0`, GPU utilization median 0%, công suất median 36.7 W (so với 47.9 W ở các mẫu 1590 MHz). Đầu phiên GPU ở P8, 300 MHz; mẫu P0 đầu tiên ở 0.32 s và mẫu 1590 MHz đầu tiên ở 5.99 s.
+   - [SUY LUẬN] Dựa trên utilization 0%, lý do `0x0` và thời gian lên xung ~6 s: xung thấp là do GPU chưa tăng xung xong sau khi nghỉ (ở đầu mỗi tiến trình, lúc đọc ảnh và khởi tạo chỉ dùng CPU), không phải do bị hạ xung.
+
+[SUY LUẬN] Nối với dữ liệu nộp. Giả sử quan hệ P4 × clocks.sm ≈ 1 436 MHz·ms của phiên này cũng đúng cho máy T4 của phiên nộp. Khi đó median P4 720p đã nộp (V6 1.293, V7 1.602 ms) ứng với xung khoảng 1 110 và 900 MHz, tức cả hai khối đều đo dưới xung tối đa và khối V7 thấp hơn. Đây là ngoại suy sang một máy khác, không phải số đo.
+
+### 5.7 Đề xuất cho notebook và slide (chưa sửa notebook và slide)
+
+Các đề xuất này thay Mục 4. Chỉ dùng số [ĐO].
+
+**Thay phần giải thích V6/V7 ở 720p trong Nhận xét V7:**
+
+> Ở 720p, P2–P4 của V7 cao hơn V6 (7.691 → 9.385 ms) dù hai bản chạy cùng code và cho cùng output ở ba stage này; độ lệch nằm ở tốc độ kernel, vì P4, stage mà GPU bận ≥98% cửa sổ đo, cũng tăng 23.9% (1.293 → 1.602 ms). Một thí nghiệm bổ sung, chạy trong một phiên Colab riêng trên Tesla T4 (360 tiến trình, ghi nvidia-smi), xác nhận cơ chế là xung nhịp SM: P4 tỉ lệ nghịch với xung, từ 0.903 ms ở 1590 MHz lên 1.472 ms ở 990 MHz, và 130/139 lượt có P4 cao nằm ở lúc xung chưa đạt 1590 MHz. Một lượt warm-up là không đủ: với 1 warm-up, 17/120 tiến trình đo khi xung còn thấp; với 20 warm-up còn 3/120; với 120 warm-up không còn tiến trình nào. Sau 120 warm-up, P2, P3 và P4 của V6 và V7 bằng nhau (hiệu V7 − V6 lần lượt +0.003, −0.001 và −0.001 ms). Ở E2E 720p, V7 nhanh hơn V6 0.950 ms (11.209 → 9.782 ms, V7 nhanh hơn ở 60/60 cặp lượt chạy), gần như toàn bộ nhờ P5 (−0.934 ms). Các số của thí nghiệm bổ sung không thay số đã báo cáo trong bảng.
+
+**Một dòng cho slide 13:**
+
+> 720p: P2–P4 V6/V7 lệch do xung SM chưa lên đủ sau 1 warm-up; thí nghiệm bổ sung với 120 warm-up cho P2–P4 bằng nhau và V7 nhanh hơn V6 0.95 ms E2E.
+
+**Thêm vào mục "Bài học" ở phần Kết luận:**
+
+> Đo GPU cần ghi xung nhịp cùng thời gian và warm-up đủ lâu để xung lên hết: với 1 lượt warm-up, 17/120 tiến trình đo ở xung thấp và kernel chậm tới 1.6×; với 120 lượt thì không còn tiến trình nào.
+
+### 5.8 Hạn chế
+
+- Thời điểm từng lượt là ước lượng (xem 5.2), và mỗi mẫu nvidia-smi phủ ~11 lượt. Tương quan theo từng lượt vì thế có nhiễu do ghép lệch, ví dụ các điểm P4 ≈ 0.9 ms ở 1110–1390 MHz.
+- Thí nghiệm chạy trên **một** phiên, **một** máy T4. Mức 20 warm-up đủ hay không phụ thuộc thời gian GPU nghỉ giữa các tiến trình. Kết luận "từ 120" chỉ đúng cho phiên này.
+- Chưa kiểm được quan hệ nhân quả bằng cách khóa xung (`--lock-sm-clock`). Bằng chứng ở đây là tương quan và tỉ lệ nghịch giữa P4 và xung.
+- Ngưỡng "P4 cao" (1.05×) và cách đếm lượt P4 cao theo xung là cách đọc thêm sau khi xem số (đã ghi ở 5.5).
+- Vế (b) của tiêu chí 1 không áp dụng được ở dạng median đã thiết kế (xem 5.5).
