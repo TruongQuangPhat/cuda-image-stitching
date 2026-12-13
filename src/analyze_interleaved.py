@@ -32,6 +32,41 @@ NAME = {"p2_ms": "P2", "p3_ms": "P3", "p4_ms": "P4", "p5_ms": "P5", "p6_ms": "P6
 VCOLOR = {6: "#257de0", 7: "#f47230"}           # như các hình V6/V7 khác của báo cáo (dataviz slot 1, 2)
 VMARK = {6: "o", 7: "s"}
 WFILL = {1: "#d9d9d9", 120: "#7a7a7a"}          # warm-up là thứ bậc: xám nhạt -> xám đậm, không trùng màu V6/V7
+# Phân rã E2E (src/cuda_stitching.cu, cudaPipeline): E2E = device_alloc + host_output + H2D + P1..P6 + D2H + phần dư
+# (host giữa các mốc đo). P2 đã trừ thời gian chờ đồng bộ (control_ms); phần đó nằm trong D2H.
+PARTS = ["p1_ms", "p2_ms", "p3_ms", "p4_ms", "p5_ms", "p6_ms", "h2d_ms", "d2h_ms", "device_alloc_ms", "host_output_ms", "residual_ms", "e2e_minus_p5_ms", "e2e_ms"]
+IDLE, POWER_CAP = 0x1, 0x4  # bit của clocks_event_reasons (nvml.h): GpuIdle, SwPowerCap
+
+
+def classify_clock(runs):
+    """Lượt xung thấp (dưới xung cao nhất của phiên) chia theo cờ NVML của mẫu nvidia-smi ghép với lượt đó:
+    ramp = không có lý do hạ xung, hoặc chỉ có idle (0x1): GPU chưa tăng xung xong; power_cap = có bit 0x4.
+    Cách chia này đặt sau khi xem số của phiên đo xen kẽ (docs/analysis/p2_p4_offset.md, Mục 6)."""
+    mask = runs.clocks_event_reasons_active.astype(str).str.strip().map(lambda s: int(s, 16) if s.startswith("0x") else np.nan)
+    low = runs.clocks_sm < runs.clocks_sm.max()
+    return runs.assign(low=low, power_cap_flag=(mask.fillna(0).astype(int) & POWER_CAP) > 0,
+                       ramp=low & mask.notna() & ((mask.fillna(0).astype(int) & ~IDLE) == 0),
+                       power_cap=low & ((mask.fillna(0).astype(int) & POWER_CAP) > 0))
+
+
+def clock_table(runs):
+    keys = ["round", "resolution", "pair_id", "warmups", "version"]
+    c = classify_clock(runs)
+    proc = c.groupby(keys).agg(ramp=("ramp", "any"), cap=("power_cap", "any"), clk=("clocks_sm", "median")).reset_index()
+    pair = proc.set_index(keys).clk.unstack("version")
+    dclk = (pair[7] - pair[6]).groupby(["resolution", "warmups"])
+    t = c.groupby(["resolution", "warmups"]).agg(runs=("low", "size"), runs_low=("low", "sum"), runs_ramp=("ramp", "sum"),
+                                                runs_power_cap=("power_cap", "sum"), clock_median=("clocks_sm", "median"),
+                                                clock_min=("clocks_sm", "min"))
+    t = t.join(proc.groupby(["resolution", "warmups"]).agg(processes=("ramp", "size"), processes_ramp=("ramp", "sum"),
+                                                          processes_power_cap=("cap", "sum")))
+    share = c.groupby(["resolution", "warmups", "version"]).power_cap_flag.mean().unstack("version")
+    t["power_cap_share_v6"], t["power_cap_share_v7"] = share[6], share[7]
+    t["clock_median_v6"] = c[c.version == 6].groupby(["resolution", "warmups"]).clocks_sm.median()
+    t["clock_median_v7"] = c[c.version == 7].groupby(["resolution", "warmups"]).clocks_sm.median()
+    t["dclock_v7_v6_median"], t["dclock_q25"], t["dclock_q75"] = dclk.median(), dclk.quantile(0.25), dclk.quantile(0.75)
+    t["clock_top_mhz"] = runs.clocks_sm.max()
+    return t.reset_index()
 
 
 def write_reference():
@@ -113,13 +148,14 @@ def fig_e2e(per, path):
             x = np.arange(len(res)) + off
             ax.errorbar(x, med, yerr=[med - q1, q3 - med], fmt=VMARK[v], color=VCOLOR[v], markersize=7, capsize=3, linewidth=1.2,
                         markeredgecolor="white", label=f"V{v}")
-            for xi, y in zip(x, med):
-                ax.annotate(f"{y:.2f}", (xi, y), xytext=(0, 9), textcoords="offset points", ha="center", fontsize=7, color=INK)
+            for xi, y in zip(x, med):  # V6 ghi bên trái, V7 bên phải để hai nhãn không chồng nhau
+                ax.annotate(f"{y:.2f}", (xi, y), xytext=(-8 if v == 6 else 8, 0), textcoords="offset points",
+                            ha="right" if v == 6 else "left", va="center", fontsize=7, color=INK)
         ax.set_xticks(range(len(res)), [LABEL[r] for r in res])
         ax.set_xlim(-0.5, len(res) - 0.5)
         style(ax, f"warm-up {w}", "E2E (ms)" if w == warm[0] else None)
     axes[0][0].legend(fontsize=7, frameon=False, loc="upper left")
-    fig.suptitle("E2E median của V6 và V7 theo mức (thanh: IQR qua median từng tiến trình)", fontsize=10, color=INK, x=0.01, ha="left")
+    fig.suptitle("E2E median của V6 và V7 trong phiên đo xen kẽ bổ sung (thanh: IQR qua median từng tiến trình)", fontsize=10, color=INK, x=0.01, ha="left")
     fig.tight_layout()
     fig.savefig(path, dpi=160, bbox_inches="tight", facecolor="white")
     plt.close(fig)
@@ -150,8 +186,10 @@ def main():
     per = runs.groupby(["round", "resolution", "pair_id", "warmups", "version"])[oe.METRICS].median().reset_index()
     wide = per.set_index(["round", "resolution", "pair_id", "warmups", "version"]).unstack("version")
     diff = pd.DataFrame({m: wide[(m, 7)] - wide[(m, 6)] for m in oe.METRICS}).reset_index()
+    runs = runs.assign(residual_ms=runs.e2e_ms - runs[["kernel_ms", "h2d_ms", "d2h_ms", "device_alloc_ms", "host_output_ms"]].sum(axis=1),
+                       e2e_minus_p5_ms=runs.e2e_ms - runs.p5_ms)  # median không cộng được: kiểm trực tiếp "E2E trừ P5"
     tables = dict(table_paired_diff=oe.paired_diff(runs), table_version_medians=oe.version_medians(runs), table_low_clock=oe.low_clock(runs),
-                  table_process_medians=per, table_rounds=diff)
+                  table_clock=clock_table(runs), table_e2e_parts=oe.paired_diff(runs, PARTS), table_process_medians=per, table_rounds=diff)
     for name, t in tables.items():
         t.to_csv(out / f"{name}.csv", index=False, float_format="%.6g")
     t0 = runs.t0.min()
@@ -172,7 +210,9 @@ def main():
     p = tables["table_paired_diff"]
     with pd.option_context("display.width", 220, "display.max_rows", 200):
         print(p[p.pair_id == "ALL"][["resolution", "warmups", "metric", "median", "ci95_lo", "ci95_hi", "iqr", "v6_median", "v7_median"]].round(3).to_string(index=False))
-        print(tables["table_low_clock"].round(3).to_string(index=False))
+        print(tables["table_clock"].round(3).to_string(index=False))
+        e = tables["table_e2e_parts"]
+        print(e[e.pair_id == "ALL"][["resolution", "warmups", "metric", "median", "ci95_lo", "ci95_hi"]].round(3).to_string(index=False))
     return problems
 
 

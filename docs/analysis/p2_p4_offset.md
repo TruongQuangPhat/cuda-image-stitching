@@ -504,3 +504,160 @@ Các đề xuất này thay Mục 4. Chỉ dùng số [ĐO].
 - Chưa kiểm được quan hệ nhân quả bằng cách khóa xung (`--lock-sm-clock`). Bằng chứng ở đây là tương quan và tỉ lệ nghịch giữa P4 và xung.
 - Ngưỡng "P4 cao" (1.05×) và cách đếm lượt P4 cao theo xung là cách đọc thêm sau khi xem số (đã ghi ở 5.5).
 - Vế (b) của tiêu chí 1 không áp dụng được ở dạng median đã thiết kế (xem 5.5).
+
+## 6. Đo xen kẽ V6/V7 ở ba mức
+
+Một phiên Colab mới, chạy riêng sau khi nộp. **Số ở mục này không thay bất kỳ số nào đã nộp trong notebook Final.** Bảng nộp đo theo block tuần tự với 1 warm-up. Mục này đo V6 và V7 xen kẽ trong cùng phiên, để trả lời bản nào nhanh hơn ở từng mức. Chỉ so hiệu V7 − V6 trong phiên này, không so số tuyệt đối với bản nộp hay với bước 5.
+
+**Tái tạo mọi số [ĐO] ở mục này:**
+
+```bash
+# results_interleaved.zip (tải về từ Colab) đặt ở gốc repo; output/final/ của bản nộp chỉ đọc
+sha256sum results_interleaved.zip   # 275276dc9eabb170788a9a6f9f7b8fddd6854fe0f5e2e60d7911cb68e133ca84
+python3 src/analyze_interleaved.py
+```
+
+Script giải nén zip vào thư mục tạm, kiểm SHA-256 trước và sau (ghi ở `interleaved/validity.json`), rồi ghi bảng và hình vào `docs/analysis/interleaved/`. Trong mục này, "I:tên" là `docs/analysis/interleaved/tên.csv`. Các file `I:colab_*` là bảng do `offset_experiment.py` in ra trên Colab, chép nguyên. `I:gpu_samples_filtered` là log nvidia-smi kèm thời gian tương đối.
+
+- SHA-256 của `results_interleaved.zip` (6 008 862 byte): `275276dc9eabb170788a9a6f9f7b8fddd6854fe0f5e2e60d7911cb68e133ca84`, không đổi sau khi chạy phân tích.
+
+### 6.1 Thiết kế (đặt trước khi chạy, commit `12b002b` và `200071a`)
+
+- **Phạm vi:** 20 vòng × 3 mức (720p, 1080p, 4K) × 3 cặp × {V6, V7} × warm-up {1, 120} = **720 tiến trình**. Mỗi tiến trình gồm N warm-up không đo và 10 lượt đo, cùng CLI và Timer của notebook Final.
+- **Thứ tự:** mức độ phân giải xoay vòng theo vòng (720p → 1080p → 4K, rồi 1080p → 4K → 720p, …). Trong mỗi mức, với từng cặp, hai mức warm-up chạy xen kẽ. V6/V7 đổi thứ tự kiểu ABBA giữa các vòng.
+- **Hiệu số:** với mỗi (mức, warm-up, cặp, vòng), lấy median 10 lượt của V6 và V7 rồi trừ. Bảng gộp ("ALL") lấy median của 60 hiệu (3 cặp × 20 vòng), CI 95% bootstrap 10 000 mẫu, seed 20261213.
+- **Log:** nvidia-smi mỗi 100 ms (clocks.sm, công suất, nhiệt độ, pstate, utilization, `clocks_event_reasons.active`). Mỗi lượt được ghép với mẫu gần nhất.
+- **Kiểm hợp lệ** (đặt trong yêu cầu bước 2): GPU T4; đủ tiến trình; output trùng bản nộp; tỷ lệ xung thấp ở 120 warm-up.
+- **Cách đọc "bản nào nhanh hơn":** CI 95% của hiệu E2E nằm hẳn một phía của 0. Nếu CI bao 0, ghi là không phân biệt được.
+
+### 6.2 Kiểm tra tính hợp lệ [ĐO, `interleaved/validity.json`]
+
+- **GPU:** Tesla T4, driver 580.82.07, CUDA 13.0. Commit chạy `200071a`, binary SHA-256 `07589006…` cho mọi tiến trình.
+- **Phiên:** 1 phiên, không chạy lại (`restarts = 0`), 03:53:26 → 04:52:42 UTC, 59.3 phút.
+- **Tiến trình:** 720/720, mỗi tiến trình 10 lượt, thứ tự bắt đầu trùng thiết kế.
+- **Output:** 720/720 tiến trình trùng bản nộp (keypoint, match, inlier, số vòng RANSAC, H, canvas, SHA-256 panorama). V6 và V7 cho cùng output ở cả 9 (mức, cặp), không tính các bit cuối của H.
+- **Log nvidia-smi:** 27 841 mẫu, chu kỳ median 122 ms, p95 158 ms, lớn nhất 267 ms (1 khoảng > 250 ms). 0 lượt không ghép được xung. pstate P0 25 242 mẫu, P8 2 599 mẫu. Nhiệt độ 39–75 °C. Giới hạn công suất 70 W (`nvidia_smi_q.txt`); công suất tức thời lớn nhất 86.1 W.
+- **Xung thấp ở 120 warm-up:** 0/120 tiến trình ở 720p và 1080p, **120/120 ở 4K**. Mục này bị cờ ở lần kiểm đầu, xem 6.3. Sau khi xem nguyên nhân, nhóm chọn giữ dữ liệu và tách hai loại xung thấp, thay vì đo lại 4K với xung khóa.
+
+### 6.3 Hai loại xung thấp [ĐO, I:table_clock]
+
+"Xung thấp" là xung SM dưới 1590 MHz, mức cao nhất của phiên. **Cách tách dưới đây được đặt sau khi xem số**, nhưng dựa trên cờ do NVML trả về trong `clocks_event_reasons.active` của mẫu nvidia-smi ghép với lượt đó (bit theo `nvml.h`):
+
+- **(i) chưa tăng xung:** không có lý do hạ xung (`0x0`), hoặc chỉ có GPU idle (`0x1`). GPU chưa lên xung tối đa sau khi nghỉ, như ở bước 5.
+- **(ii) power cap:** có bit `0x4` (SW power cap). Driver hạ xung để giữ công suất trong giới hạn 70 W.
+
+Một tiến trình được đếm vào một loại nếu có ít nhất một lượt thuộc loại đó, nên một tiến trình có thể ở cả hai loại. Cột "lượt có cờ power cap" đếm mọi lượt có bit `0x4`, kể cả lượt vẫn ở 1590 MHz. Hiệu xung theo cặp lấy median xung của từng tiến trình, rồi V7 − V6 trong cùng (mức, warm-up, cặp, vòng).
+
+| mức | warm-up | tiến trình (i) chưa tăng xung | tiến trình (ii) power cap | lượt (i) / (ii) / tổng | xung median / min (MHz) | xung median V6 / V7 | lượt có cờ power cap V6 / V7 | hiệu xung V7 − V6 theo cặp: median [Q1, Q3] (MHz) |
+|---|---|---|---|---|---|---|---|---|
+| 720p | 1 | 34/120 | 0/120 | 304 / 0 / 1200 | 1590 / 840 | 1590 / 1590 | 0.0% / 0.0% | 0 [0.0, 0.0] |
+| 720p | 120 | 0/120 | 0/120 | 0 / 0 / 1200 | 1590 / 1590 | 1590 / 1590 | 0.0% / 0.0% | 0 [0.0, 0.0] |
+| 1080p | 1 | 60/120 | 0/120 | 498 / 0 / 1200 | 1590 / 885 | 1590 / 1590 | 0.0% / 0.0% | 0 [-15.0, 165.0] |
+| 1080p | 120 | 0/120 | 0/120 | 0 / 0 / 1200 | 1590 / 1590 | 1590 / 1590 | 0.0% / 0.0% | 0 [0.0, 0.0] |
+| 4K | 1 | 101/120 | 85/120 | 617 / 534 / 1200 | 1500 / 915 | 1515 / 1470 | 49.8% / 39.2% | 0 [-135.0, 180.0] |
+| 4K | 120 | 12/120 | 120/120 | 26 / 1054 / 1200 | 1560 / 1425 | 1560 / 1560 | 91.0% / 85.8% | 0 [-7.5, 15.0] |
+
+- [ĐO] Ở 720p và 1080p không có lượt power cap nào. Xung thấp chỉ có ở warm-up 1 và đều thuộc loại (i): 34/120 và 60/120 tiến trình. Ở warm-up 120 không còn tiến trình nào ở xung thấp.
+- [ĐO] Ở 4K với 120 warm-up, 1 054/1 080 lượt xung thấp có cờ power cap. 26 lượt còn lại thuộc loại (i), nằm ở 12 tiến trình, và đều ở ≥ 1 560 MHz. Xung median 1 560 MHz, thấp nhất 1 425 MHz. Ở warm-up 1, xung thấp nhất là 915 MHz (loại (i)).
+- [ĐO] **V6 và V7 bị hạ xung như nhau ở 4K.** Với 120 warm-up: xung median 1 560 / 1 560 MHz, hiệu xung V7 − V6 theo cặp có median 0 MHz (Q1 −7.5, Q3 +15 MHz), tỷ lệ lượt có cờ power cap 91.0% / 85.8%.
+- [SUY LUẬN] Power cap ở 4K là điều kiện hoạt động bình thường của T4 khi tải nặng: giới hạn 70 W là mặc định và cũng là mức tối đa cho phép (`Max Power Limit 70.00 W` trong `nvidia_smi_q.txt`). Công suất lượt đo 4K có p90 74.6 W, trong khi 720p chỉ 59.9 W và không chạm giới hạn. Vì hai bản chịu cùng mức xung, hiệu V7 − V6 ở 4K vẫn so sánh được. Số tuyệt đối 4K là số ở trạng thái bị power cap.
+
+### 6.4 Hiệu V7 − V6 theo mức [ĐO, I:table_paired_diff, I:colab_paired_diff]
+
+Median [CI 95%] của hiệu V7 − V6, đơn vị ms; âm nghĩa là V7 nhanh hơn. Cột cuối đếm số cặp vòng V7 có E2E thấp hơn, trên 60.
+
+| mức | warm-up | P2 | P3 | P4 | P5 | E2E | V7 nhanh hơn (cặp vòng) |
+|---|---|---|---|---|---|---|---|
+| 720p | 120 | +0.006 [−0.004, +0.017] | +0.003 [0.000, +0.005] | 0.000 [−0.001, 0.000] | −0.926 [−0.932, −0.921] | −0.952 [−1.201, −0.919] | 58/60 |
+| 1080p | 120 | 0.000 [−0.020, +0.011] | −0.003 [−0.005, +0.001] | 0.000 [0.000, +0.001] | −0.821 [−0.836, −0.810] | −0.901 [−1.064, −0.816] | 60/60 |
+| 4K | 120 | +0.017 [−0.017, +0.035] | −0.001 [−0.006, +0.007] | +0.001 [−0.001, +0.003] | −0.731 [−0.746, −0.718] | −0.973 [−1.283, −0.774] | 52/60 |
+| 720p | 1 | −0.008 [−0.020, +0.026] | −0.001 [−0.008, +0.003] | 0.000 [−0.003, +0.002] | −0.936 [−1.469, −0.872] | −1.103 [−1.394, −0.897] | 49/60 |
+| 1080p | 1 | +0.005 [−0.149, +0.024] | −0.002 [−0.039, +0.006] | 0.000 [−0.022, +0.006] | −0.958 [−1.328, −0.733] | −1.080 [−1.503, −0.679] | 42/60 |
+| 4K | 1 | +0.154 [−1.390, +1.113] | +0.045 [−0.273, +0.245] | +0.019 [−0.089, +0.085] | −1.179 [−1.371, −1.025] | −1.963 [−3.234, +0.942] | 33/60 |
+
+Theo từng cặp, hiệu E2E (cặp vòng V7 nhanh hơn / 20) [ĐO, I:table_paired_diff]:
+
+| mức | warm-up | building | river | school |
+|---|---|---|---|---|
+| 720p | 120 | −0.853 [−0.936, −0.766] (18/20) | −1.467 [−1.491, −1.431] (20/20) | −0.931 [−0.957, −0.858] (20/20) |
+| 1080p | 120 | −0.824 [−0.889, −0.755] (20/20) | −1.323 [−1.387, −1.261] (20/20) | −0.761 [−0.879, −0.707] (20/20) |
+| 4K | 120 | −0.863 [−1.070, −0.643] (19/20) | −1.436 [−1.666, −1.272] (18/20) | −0.733 [−1.047, −0.207] (15/20) |
+| 720p | 1 | −0.880 [−0.920, −0.788] (18/20) | −1.459 [−1.630, −1.377] (20/20) | −0.868 [−3.779, +1.715] (11/20) |
+| 1080p | 1 | −0.892 [−2.115, +0.983] (12/20) | −1.289 [−3.599, −1.138] (15/20) | −0.683 [−1.983, −0.628] (15/20) |
+| 4K | 1 | +0.399 [−7.632, +3.059] (9/20) | −1.183 [−3.114, +1.391] (12/20) | −2.573 [−5.673, +1.912] (12/20) |
+
+E2E median của từng bản **trong phiên bổ sung này** [ĐO, I:table_version_medians]. Không so với số nộp:
+
+| mức | warm-up | E2E median V6 (ms) | E2E median V7 (ms) |
+|---|---|---|---|
+| 720p | 120 | 11.202 | 9.837 |
+| 1080p | 120 | 15.101 | 13.974 |
+| 4K | 120 | 36.453 | 35.177 |
+| 720p | 1 | 11.413 | 10.003 |
+| 1080p | 1 | 15.729 | 14.621 |
+| 4K | 1 | 39.046 | 38.343 |
+
+Hình: `interleaved/fig_interleaved_diff_box.png` (box plot hiệu V7 − V6 theo stage × mức, tô theo warm-up) và `interleaved/fig_interleaved_e2e.png` (E2E median V6/V7 theo mức).
+
+- [ĐO] Với 120 warm-up, CI 95% của hiệu E2E nằm hẳn dưới 0 ở cả ba mức: 720p −0.952 [−1.201, −0.919], 1080p −0.901 [−1.064, −0.816], 4K −0.973 [−1.283, −0.774] ms. V7 nhanh hơn ở 58/60, 60/60 và 52/60 cặp vòng.
+- [ĐO] Với 120 warm-up, hiệu P2, P3 và P4 nằm trong −0.003…+0.017 ms ở mọi mức. CI của P2 và P4 bao 0 ở cả ba mức. CI của P3 chạm 0 ở 720p ([0.000, +0.005]) và bao 0 ở 1080p và 4K. Hiệu P5 là −0.926, −0.821, −0.731 ms, với CI không chứa 0.
+- [ĐO] Với 1 warm-up, CI của hiệu E2E nằm dưới 0 ở 720p và 1080p, nhưng **bao 0 ở 4K**: −1.963 [−3.234, +0.942] ms, V7 nhanh hơn ở 33/60 cặp vòng. Ở mức này IQR của hiệu E2E là 10.07 ms, so với 1.18 ms ở 120 warm-up.
+
+### 6.5 Phân rã hiệu E2E [ĐO, I:table_e2e_parts]
+
+Theo `cudaPipeline` (`src/cuda_stitching.cu`): E2E = cấp phát device + H2D + P1…P6 + D2H + cấp phát host cho panorama + phần dư. Phần dư là thời gian host giữa các mốc đo, tính bằng E2E trừ tổng các thành phần còn lại cho từng lượt. Thời gian chờ đồng bộ trong P2 đã được trừ khỏi P2 và cộng vào D2H. Median không cộng được, nên mình thêm một hàng "E2E − P5" tính trực tiếp cho từng lượt rồi mới lấy hiệu.
+
+**Warm-up 120**, median [CI 95%] của hiệu V7 − V6 (ms):
+
+| thành phần | 720p | 1080p | 4K |
+|---|---|---|---|
+| P1 | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | +0.001 [−0.001, +0.002] |
+| P2 | +0.006 [−0.004, +0.017] | 0.000 [−0.020, +0.011] | +0.017 [−0.017, +0.035] |
+| P3 | +0.003 [0.000, +0.005] | −0.003 [−0.005, +0.001] | −0.001 [−0.006, +0.007] |
+| P4 | 0.000 [−0.001, 0.000] | 0.000 [0.000, +0.001] | +0.001 [−0.001, +0.003] |
+| P5 | −0.926 [−0.932, −0.921] | −0.821 [−0.836, −0.810] | −0.731 [−0.746, −0.718] |
+| P6 | 0.000 [−0.001, 0.000] | 0.000 [−0.001, 0.000] | 0.000 [−0.001, +0.004] |
+| H2D | +0.004 [−0.015, +0.012] | +0.003 [−0.026, +0.015] | +0.034 [−0.077, +0.081] |
+| D2H (gồm chờ đồng bộ của P2) | +0.002 [−0.002, +0.006] | −0.003 [−0.008, +0.003] | −0.003 [−0.006, +0.004] |
+| cấp phát device | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] |
+| cấp phát host cho panorama | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] |
+| phần dư (host giữa các mốc) | +0.001 [−0.002, +0.004] | −0.001 [−0.004, +0.002] | +0.002 [−0.002, +0.005] |
+| **E2E − P5** (tính theo từng lượt) | −0.003 [−0.024, +0.036] | −0.024 [−0.068, +0.026] | −0.019 [−0.146, +0.168] |
+| **E2E** | −0.952 [−1.201, −0.919] | −0.901 [−1.064, −0.816] | −0.973 [−1.283, −0.774] |
+
+**Warm-up 1:**
+
+| thành phần | 720p | 1080p | 4K |
+|---|---|---|---|
+| P1 | 0.000 [−0.001, +0.001] | 0.000 [−0.005, +0.001] | −0.002 [−0.064, +0.087] |
+| P2 | −0.008 [−0.020, +0.026] | +0.005 [−0.149, +0.024] | +0.154 [−1.390, +1.113] |
+| P3 | −0.001 [−0.008, +0.003] | −0.002 [−0.039, +0.006] | +0.045 [−0.273, +0.245] |
+| P4 | 0.000 [−0.003, +0.002] | 0.000 [−0.022, +0.006] | +0.019 [−0.089, +0.085] |
+| P5 | −0.936 [−1.469, −0.872] | −0.958 [−1.328, −0.733] | −1.179 [−1.371, −1.025] |
+| P6 | −0.001 [−0.001, 0.000] | 0.000 [−0.010, +0.001] | +0.025 [−0.110, +0.098] |
+| H2D | −0.003 [−0.021, +0.023] | +0.028 [−0.020, +0.063] | +0.009 [−0.159, +0.107] |
+| D2H (gồm chờ đồng bộ của P2) | −0.002 [−0.008, +0.007] | +0.001 [−0.007, +0.006] | −0.002 [−0.017, +0.009] |
+| cấp phát device | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] |
+| cấp phát host cho panorama | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] |
+| phần dư (host giữa các mốc) | 0.000 [−0.003, +0.004] | 0.000 [−0.002, +0.003] | −0.001 [−0.008, +0.003] |
+| **E2E − P5** (tính theo từng lượt) | −0.008 [−0.049, +0.066] | +0.036 [−0.308, +0.095] | −0.370 [−1.408, +2.041] |
+| **E2E** | −1.103 [−1.394, −0.897] | −1.080 [−1.503, −0.679] | −1.963 [−3.234, +0.942] |
+
+- [ĐO] Ở 4K với 120 warm-up, hiệu E2E là −0.973 ms và hiệu P5 là −0.731 ms. Phần chênh 0.24 ms giữa hai số **không nằm ở thành phần nào khác**: hiệu E2E − P5 tính theo lượt là −0.019 [−0.146, +0.168] ms, CI bao 0. Từng thành phần P1–P4, P6, H2D, D2H, cấp phát và phần dư cũng có CI bao 0 (H2D +0.034 [−0.077, +0.081] ms). **Không phân biệt được phần dư với nhiễu, nên không gán nguyên nhân.**
+- [ĐO] Khoảng 0.24 ms đó đến từ việc lấy median trên ba cặp có hiệu P5 khác nhau. Ở 4K với 120 warm-up, theo từng cặp: building P5 −0.731, E2E −0.863; river P5 −1.504, E2E −1.436; school P5 −0.677, E2E −0.733 ms. Trong từng cặp, hiệu E2E − P5 là −0.120, +0.079 và −0.029 ms. Median gộp của E2E và của P5 rơi vào hai cặp khác nhau.
+- [ĐO] Ở 720p và 1080p, hiệu E2E − P5 với 120 warm-up là −0.003 [−0.024, +0.036] và −0.024 [−0.068, +0.026] ms, cũng bao 0.
+
+### 6.6 Kết luận [ĐO, trừ khi ghi khác]
+
+1. **Đo xen kẽ trong cùng phiên, với 120 warm-up, V7 nhanh hơn V6 ở cả 720p, 1080p và 4K.** Hiệu E2E V7 − V6 là −0.952 [−1.201, −0.919], −0.901 [−1.064, −0.816] và −0.973 [−1.283, −0.774] ms. V7 nhanh hơn ở 58/60, 60/60 và 52/60 cặp vòng.
+2. **P2–P4 bằng nhau, phần chênh đến từ P5.** Hiệu P2–P4 nằm trong −0.003…+0.017 ms. Hiệu P5 là −0.926, −0.821, −0.731 ms. Hiệu E2E − P5 có CI bao 0 ở cả ba mức.
+3. **Ở 4K, phép đo ở trạng thái bị power cap**, như nhau cho V6 và V7: 120/120 tiến trình có lượt bị power cap, hiệu xung theo cặp median 0 MHz.
+4. Với 1 warm-up, kết luận 1 giữ ở 720p và 1080p, nhưng ở 4K CI bao 0.
+5. [SUY LUẬN] Thứ tự trong bảng nộp (V6 nhanh hơn V7 ở 720p) là do đo theo block tuần tự với 1 warm-up, trong đó xung của hai khối khác nhau (Mục 5). Đây là suy luận dựa trên hai phiên khác nhau, không phải phép so trực tiếp.
+
+### 6.7 Hạn chế
+
+- Một phiên, một máy T4. Mức power cap ở 4K phụ thuộc nhiệt độ và máy, nên số tuyệt đối 4K không chuyển sang phiên khác được. Hiệu V7 − V6 thì đo khi hai bản chịu cùng xung.
+- Cách tách hai loại xung thấp được đặt sau khi xem số (6.3). Mỗi mẫu nvidia-smi phủ nhiều lượt (~3 lượt ở 4K, ~10 lượt ở 720p), nên cờ của từng lượt là cờ của khoảng ~120 ms quanh lượt đó.
+- Chưa đo với xung khóa (`--lock-sm-clock`); 4K chưa có số ở xung cố định.
+- Kết luận chỉ cho V6 và V7. V0–V5 chưa đo lại theo cách xen kẽ.

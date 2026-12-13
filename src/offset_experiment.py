@@ -207,22 +207,22 @@ def run_order(d):
     return t.merge(s, on=keys)
 
 
-def process_medians(d):
+def process_medians(d, metrics=METRICS):
     """Median 10 lượt của mỗi tiến trình; cột theo (metric, version)."""
-    return d.groupby(PROCESS)[METRICS].median().unstack("version")
+    return d.groupby(PROCESS)[metrics].median().unstack("version")
 
 
-def paired_diff(d):
+def paired_diff(d, metrics=METRICS):
     """V7 − V6 trên median của từng tiến trình, ghép theo (mức độ phân giải, warm-up, cặp, vòng): hai tiến trình chạy liền nhau.
     CI 95% là bootstrap percentile của median (BOOT mẫu, seed SEED cho từng ô, không phụ thuộc thứ tự vòng lặp)."""
-    per = process_medians(d)
-    diff = pd.DataFrame({m: per[(m, 7)] - per[(m, 6)] for m in METRICS}).reset_index()
+    per = process_medians(d, metrics)
+    diff = pd.DataFrame({m: per[(m, 7)] - per[(m, 6)] for m in metrics}).reset_index()
     rows = []
     for (res, w), g in diff.groupby(["resolution", "warmups"]):
         for pair in ["ALL", *sorted(g.pair_id.unique())]:
             sel = g if pair == "ALL" else g[g.pair_id == pair]
             psel = per.loc[[k for k in per.index if k[1] == res and k[3] == w and (pair == "ALL" or k[2] == pair)]]
-            for m in METRICS:
+            for m in metrics:
                 x = sel[m].dropna().to_numpy()
                 boot = np.median(x[np.random.default_rng(SEED).integers(0, len(x), (BOOT, len(x)))], axis=1)
                 q1, q3 = np.percentile(x, [25, 75])
