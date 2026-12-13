@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Thí nghiệm bổ sung cho output/analysis/p2_p4_offset.md: V6 và V7 đo xen kẽ ở 720p, kèm xung nhịp GPU và tải CPU.
+"""Thí nghiệm bổ sung cho docs/analysis/p2_p4_offset.md: V6 và V7 đo xen kẽ ở 720p, kèm xung nhịp GPU và tải CPU.
 
 Chạy trên Colab (T4) trong thư mục repo, sau khi dataset đã chuẩn bị (dataset/final/...) như notebook:
 

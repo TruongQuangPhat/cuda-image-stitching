@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Phân tích độ lệch P2–P4 giữa V6 và V7 (output/analysis/p2_p4_offset.md).
+"""Phân tích độ lệch P2–P4 giữa V6 và V7 (docs/analysis/p2_p4_offset.md).
 
 Chỉ đọc bản sao: CSV, ppm.json và .nsys-rep trong output/final/ được chép vào thư mục tạm,
 .nsys-rep được export sang SQLite ở đó; SHA-256 của file gốc được kiểm trước và sau.
 
-    python3 output/analysis/analyze_offset.py --nsys /path/to/nsys
+    python3 src/analyze_offset.py --nsys /path/to/nsys
 
-Kết quả: output/analysis/tables/*.csv, output/analysis/numbers.json, output/analysis/fig_*.png.
+Kết quả: docs/analysis/tables/*.csv, docs/analysis/numbers.json, docs/analysis/fig_*.png.
+Trace Nsight gồm warm-up (lượt 0) và 10 lượt đo; mọi số Nsight ở đây bỏ lượt 0, trừ cột *_incl_warmup ghi rõ.
 """
 import argparse
 import hashlib
@@ -23,9 +24,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 FINAL = ROOT / "output/final"
-OUT = ROOT / "output/analysis"
+OUT = ROOT / "docs/analysis"
 STAGES = [f"p{i}_ms" for i in range(1, 7)]
 REPORTED = ["p2_ms", "p3_ms", "p4_ms", "p5_ms", "e2e_ms"]
 RES = ["small", "medium", "large"]
@@ -128,6 +129,17 @@ def speed_normalized(d):
     return t, p, agg.reset_index()
 
 
+def steps_table(d, tol=0.02):
+    """Hướng thay đổi của P4 giữa hai lượt liền kề trong một tiến trình (nhanh lên: P4 giảm > tol)."""
+    rows = []
+    for (v, pair, res), g in d.sort_values("run").groupby(["version", "pair_id", "resolution"]):
+        x = g.p4_ms.to_numpy()
+        s = x[1:] / x[:-1] - 1
+        rows.append(dict(version=v, pair_id=pair, resolution=res, p4_first=x[0], p4_last=x[-1],
+                         faster_steps=int((s < -tol).sum()), slower_steps=int((s > tol).sum()), flat_steps=int((np.abs(s) <= tol).sum())))
+    return pd.DataFrame(rows)
+
+
 # ---------------------------------------------------------------- Nsight (block riêng, có overhead nsys)
 def trace(db_path, ppm_path):
     c = sqlite3.connect(db_path)
@@ -205,7 +217,8 @@ def trace(db_path, ppm_path):
 def nsys_summary(tr):
     rows, kern_tab = [], []
     for name, (runs, kern, _) in tr.items():
-        r = runs[runs.run > 0]
+        warm = runs[(runs.run == 0) & (runs.stage == "p4")].busy_ms.iloc[0]
+        r = runs[runs.run > 0]  # bỏ warm-up
         p4busy = r[r.stage == "p4"].set_index("run").busy_ms
         for stage, g in r.groupby("stage"):
             gaps = np.concatenate([np.asarray(x, float) for x in g.gaps_ns]) / 1e3
@@ -221,12 +234,17 @@ def nsys_summary(tr):
                              var_share_idle=np.cov(g.idle_ms, g.window_ms)[0, 1] / var if var > 0 else np.nan,
                              r_busy_vs_p4busy=np.corrcoef(g.busy_ms, p4busy.loc[g.index])[0, 1],
                              r_idle_vs_p4busy=np.corrcoef(g.idle_ms, p4busy.loc[g.index])[0, 1],
+                             p4_busy_warmup_ms=warm,
                              max_abs_est_minus_event_ms=(g.est_event_ms - g.event_ms).abs().max() if "event_ms" in g else np.nan,
                              **{c: g[c].mean() for c in g.columns if c.endswith("_n") or (c.startswith("cuda") and c.endswith("_ms"))}))
-        k = kern[kern.run > 0].pivot_table(index="run", columns="kernel", values="ms")
+        everything = kern.pivot_table(index="run", columns="kernel", values="ms")
+        k = everything.loc[1:]  # bỏ warm-up (lượt 0)
         for kn in k.columns:
             x = k[kn]
+            slow = x.idxmax()
             kern_tab.append(dict(trace=name, kernel=kn, run_min_ms=x.min(), run_max_ms=x.max(), max_over_min=x.max() / x.min(),
+                                 slowest_timed_run=slow, warmup_ms=everything[kn].get(0, np.nan),
+                                 max_over_min_incl_warmup=everything[kn].max() / everything[kn].min(),
                                  r_vs_p4busy=np.corrcoef(x, p4busy.loc[x.index])[0, 1]))
     return pd.DataFrame(rows), pd.DataFrame(kern_tab)
 
@@ -382,6 +400,7 @@ def main():
                       step2_prediction_by_pair=pred, step2_prediction_by_resolution=agg, step3_nsys_runs=runs,
                       step3_nsys_summary=ns, step3_kernel_by_run=kt, step4_resolution=step4).items():
         t.to_csv(OUT / "tables" / f"{nm}.csv", index=False, float_format="%.6g")
+    steps_table(d).to_csv(OUT / "tables/step2_step_direction.csv", index=False, float_format="%.6g")
     d[["pair_id", "resolution", "version", "run", "seq", "transition", *STAGES, "e2e_ms"]].to_csv(
         OUT / "tables/step2_runs_flagged.csv", index=False, float_format="%.6g")
     fig_strip(d, OUT / "fig_strip.png")
