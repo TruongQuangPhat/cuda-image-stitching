@@ -10,7 +10,7 @@ Ghép hai ảnh RGB thành panorama bằng C++17/CUDA. Một executable chạy V
 | 23120329 | Châu Huỳnh Phúc | P4–P5 | V0/V1 phần P4–P5; V2; V3; V7 chấm inlier theo warp (`scoreWarps`) | Kiểm tra tính đúng (`check_final`) |
 | 23120334 | Huỳnh Tấn Phước | P6, tích hợp pipeline | V0/V1 phần P6; V4; V5 | CLI và build, benchmark, notebook, slide |
 
-**Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
+**Video thuyết trình:** [https://youtu.be/sfn6gz6rrcM](https://youtu.be/sfn6gz6rrcM)
 
 ## 1. Cài đặt
 

@@ -48,7 +48,7 @@ Pipeline ghép hai ảnh RGB có vùng chồng lấp thành một panorama, vi�
 | 23120329 — Châu Huỳnh Phúc | P4 Matching, P5 RANSAC/homography | V0/V1 phần P4–P5; V2 gom corner trước sort; V3 Harris tổng số nguyên; V7 chấm inlier theo warp (`scoreWarps`) | Kiểm tra tính đúng (`check_final`) |
 | 23120334 — Huỳnh Tấn Phước | P6 Warp+blend, tích hợp pipeline | V0/V1 phần P6; V4 render FP32; V5 workspace bền và output pinned | CLI và build, benchmark, notebook, slide |
 
-**Video thuyết trình:** <!-- ĐIỀN: link YouTube (Unlisted) -->
+**Video thuyết trình:** [https://youtu.be/sfn6gz6rrcM](https://youtu.be/sfn6gz6rrcM)
 
 Số liệu trong notebook được đo ở commit `48ff73f`; tag `final` tái tạo được kết quả.
 
